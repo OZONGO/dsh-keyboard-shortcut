@@ -5,6 +5,51 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-10-24
+
+### Fixed
+
+- **Every shortcut shipped unbound in the DSH Desktop shell.** The shell is
+  Electron composed over the Web client, and it publishes no
+  `html[data-platform]` marker — that marker would make the shortcut service
+  demand a native keyboard bridge the shell does not provide, and the service
+  constructor throws without one. `@deepseek-ai/dsh-client-shortcuts` therefore
+  classifies the window as `web:<os>`, so `desktop:windows` never matched and
+  `Ctrl+Q`, `Ctrl+1`, `Ctrl+2`, `Alt+A` and `Ctrl+L` all resolved to nothing.
+  The plugin now reads the shell for itself and delivers those combinations
+  through `observeFixedInput`, the same raw-input path it already used for the
+  page keys. A registry binding always wins, so a press can never run an action
+  twice, and the two paths share one action table so they cannot diverge.
+- **Recording a shortcut reported "The application did not accept the change."**
+  `ShortcutPersistence.edit` re-validates every write with
+  `bindingIssue(binding, 'web', platform)`, which refuses all five defaults —
+  `unsupported-browser` for most, `reserved` for `Ctrl+Q` — and the page turned
+  every classification into one generic sentence. A combination the registry
+  accepts is still written there, so it keeps appearing in DSH's own shortcut
+  reference; one it refuses only because of the misclassification is now stored
+  in this plugin's preference document and delivered by it. Anything else is
+  refused with the actual reason: which command holds the combination, that a
+  modifier is required, that the key is reserved, or that the file could not be
+  written.
+- **The status-page shortcut revealed whatever page the sidebar was showing.**
+  `Alt+A` focused *any* open browser tab in the session, so a user with a
+  documentation page in the sidebar got that page back instead of the status
+  page. A tab is now reused only while it is showing `status.deepseek.com`; a tab
+  on another address is left alone and the status page opens beside it. The
+  address is read from the browser tab type's persisted store, and a tab whose
+  address is not known yet — the one the plugin just opened — is reused only
+  until its first navigation lands.
+
+### Changed
+
+- The settings page reports the reason a binding was refused instead of one
+  generic failure, and marks a self-delivered row so it is clear why that
+  binding is missing from the application's shortcut reference.
+- The recorder stores modifiers literally (`control`, `alt`, `shift`, `meta`)
+  instead of collapsing <kbd>Ctrl</kbd> and <kbd>Cmd</kbd> into `primary`. On
+  macOS the old form stored a recorded <kbd>Ctrl</kbd>+<kbd>Q</kbd> as
+  <kbd>Cmd</kbd>+<kbd>Q</kbd>, which is the system quit shortcut.
+
 ## [0.2.0] - 2026-10-16
 
 ### Added
@@ -93,6 +138,7 @@ Initial release.
 - Every integration degrades to "the feature is unavailable" rather than breaking
   the interface.
 
-[Unreleased]: https://github.com/OZONGO/dsh-keyboard-shortcut/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/OZONGO/dsh-keyboard-shortcut/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/OZONGO/dsh-keyboard-shortcut/releases/tag/v0.2.1
 [0.2.0]: https://github.com/OZONGO/dsh-keyboard-shortcut/releases/tag/v0.2.0
 [0.1.0]: https://github.com/OZONGO/dsh-keyboard-shortcut/releases/tag/v0.1.0
