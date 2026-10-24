@@ -21,6 +21,45 @@ they are read by the plugin rather than registered, so they appear on the
 settings page as read-only rows. The reason is covered under
 [Why the page keys have no binding](#why-the-page-keys-have-no-binding).
 
+## Two delivery paths, and why
+
+A binding reaches its command one of two ways, and the difference is visible in
+the application: a **registry** binding appears in DSH's own shortcut reference
+and can be edited there too, while a **self-delivered** binding is held by this
+plugin and appears only on its own settings page.
+
+The split exists because of how the shortcut service classifies the window it
+runs in. `@deepseek-ai/dsh-client-shortcuts` reads exactly one marker,
+`document.documentElement.dataset.platform`. Present, and the service is a
+**Desktop** service: it requires the native keyboard bridge
+(`window.dshDesktop.keyboard`), short-circuits its reservation table, and accepts
+any combination. Absent, and the service is a **Web** service: defaults are
+validated against the browser allowlist and every edit is re-validated against
+the same table.
+
+The packaged DSH Desktop shell is an Electron window composed over the Web
+client, and it deliberately publishes no `data-platform` marker — that marker
+would make the service demand a native bridge the shell does not provide, and the
+service constructor throws without it. So a real desktop application is
+classified `web:<os>`, with two consequences:
+
+- the `desktop:*` defaults below resolve to nothing, so every shortcut shipped
+  unbound; and
+- recording one back reported **"The application did not accept the change."**,
+  because `bindingIssue(binding, 'web', platform)` refuses the write.
+
+The plugin therefore reads the shell for itself (`shell.js`) and delivers the
+combinations the registry refuses *only* because of that misclassification
+(`deliver.js`). The two paths are mutually exclusive — a command is
+self-delivered only while the registry holds no binding for it — so one press
+never runs an action twice. A combination a desktop window also reserves
+(<kbd>Ctrl</kbd>+<kbd>C</kbd>, <kbd>Ctrl</kbd>+<kbd>V</kbd>, …) is never
+hijacked, and a stroke inside a terminal, inside a modal, or already consumed by
+another handler is left alone.
+
+In a genuine Desktop service, and in a real browser, the registry owns every
+binding and this second path stays empty.
+
 ## Why some defaults are Desktop-only
 
 DSH validates a command's default bindings against a reservation table before
@@ -100,15 +139,35 @@ Opens <https://status.deepseek.com/> in the sidebar browser.
 - **Blocked** with "No session is open." when no session is on screen. The
   sidebar's own commands behave the same way: a column is always bound to a
   session, so a shortcut with no session has nothing to attach a tab to.
-- **Reuses the open page.** A second press reveals the browser tab that is
-  already there instead of opening another one, and expands the column first if
-  it is collapsed.
+- **Reuses only a tab that is showing the status page.** The rule is about the
+  page, not the tab: an earlier revision focused *any* open browser tab, so a
+  user with a documentation page in the sidebar pressed the key and got that page
+  back. A browser tab showing another address now gets a new tab instead, and the
+  tab the user was reading is left alone.
+- **A second press reveals the tab the first one opened** rather than piling up
+  duplicates, and expands the column first if it is collapsed. Until that tab's
+  first navigation lands, its address is unknown; the plugin remembers the tab it
+  opened for exactly that window, and stops vouching for it the moment the store
+  records a different address.
 - A tab belonging to another session is not treated as "already open": the
   sidebar only reveals tabs in the session on screen, so counting it would make
   the shortcut do nothing.
 - **Not delivered** inside a modal.
 - The URL is fixed. Rebinding the key does not change it; the sidebar browser's
   own address bar is still the way to navigate anywhere else.
+
+#### How the address is read
+
+The sidebar publishes an inventory of open tabs — `{sessionId, tabId, kind,
+contentId}` — and a page's `contentId` is `sidebar://browser/<uuid>`, which says
+nothing about the address inside it. The address lives in the browser tab type's
+own persisted store (`dsh.sidebar-browser.v1.<sessionId>`, written on every
+navigation), so that is what the plugin reads. It is a private shape rather than
+a contract: when it is missing or shaped differently the reader reports "unknown"
+and only the tab this plugin opened is reused.
+
+If DSH later exposes "reveal this address, reusing the tab that already holds
+it", this reader should be deleted in favour of it.
 
 ### `keyboard-shortcut.toggle-todos` — expand or collapse the task list
 
@@ -184,8 +243,17 @@ Every editable binding can be changed from **Settings → Keyboard shortcuts** b
 clicking its row and pressing a new combination, or removed with the button
 beside it. "Restore default" returns one command to its shipped binding.
 
-The same changes appear in DSH's own shortcut reference and can be made there
-instead; both write to the same per-device store.
+Where the change is written depends on whether the registry can hold it:
+
+| Recorded combination | Stored in | Appears in DSH's shortcut reference |
+|---|---|---|
+| Accepted by the registry | The application's key-binding store | Yes, editable there too |
+| Refused only because this window is misclassified | This plugin's preference document | No; the row says so |
+| Reserved on a desktop window too | Nowhere; the row reports the reason | — |
+
+A refused save is reported as the reason, not as a generic failure: the row says
+which command holds the combination, that the combination needs a modifier, that
+the key is reserved, or that the shortcut file could not be written.
 
 ### The Ctrl+/ takeover
 
@@ -217,11 +285,12 @@ Turning off `takeOverShortcutKey` restores both defaults.
 
 ## Conflicts
 
-A combination belongs to one command. When recording a new binding, the
-preference layer refuses a combination that another command already holds, and
-the page marks the row with the id it collides with. The read-only **Application
-shortcuts** table lists those other commands, which is what makes the refusal
-legible.
+A combination belongs to one command. When recording a new binding, the page asks
+the registry which commands already hold the combination and refuses it, naming
+them. The same check is applied to a combination the plugin will deliver itself,
+because the registry's conflict list is not a property of where a binding is
+stored. The read-only **Application shortcuts** table lists those other commands,
+which is what makes the refusal legible.
 
 At registration time the same rule applies to declared defaults: if another
 mounted plugin already claims one of the combinations above, that single command

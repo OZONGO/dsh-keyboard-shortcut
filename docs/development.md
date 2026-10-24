@@ -40,9 +40,12 @@ src/client/
   effort-step.js         reasoning-effort stepping
   prompt-nav.js          previous/next input
   composer-keys.js       the Enter-gesture remap
+  shell.js               classifies the window and mirrors the reservation table
+  bindings.js            the declared defaults, and the fallback binding table
+  deliver.js             delivers combinations the registry cannot hold
 scripts/build.mjs        the build
 lib/                     build output, committed
-test/                    unit, activation, and manifest tests
+test/                    unit, activation, integration, and manifest tests
 docs/                    design, shortcuts, development
 ```
 
@@ -107,6 +110,16 @@ node --test test/prefs.test.mjs   # one file
 | `key-codes.test.mjs` | The registry's accepted-code whitelist |
 | `status-page.test.mjs` | The status-page reuse rule and the session scoping of the lookup |
 | `todo-toggle.test.mjs` | Panel selection, the composer-region preference, and the empty-list answer |
+| `bindings.test.mjs` | The shell classification, the mirrored reservation table, and the fallback binding table |
+| `deliver.test.mjs` | Which raw strokes belong to the plugin, and which are left to someone else |
+| `integration.test.mjs` | Both reported defects, driven through the built bundle against a stand-in registry |
+
+`integration.test.mjs` is the one to extend when a behaviour depends on how DSH
+*classifies* the window rather than on anything this plugin owns. Its stand-in
+reproduces `detectEnvironment`, `resolveShortcutDefault`, `bindingIssue`, and
+`ShortcutPersistence.edit` from `@deepseek-ai/dsh-client-shortcuts`; if a DSH
+upgrade changes one of those, the stand-in is where the change is recorded, and
+a failure there is a real compatibility break rather than a stale mock.
 
 Four of these exist because of specific defects rather than for coverage:
 

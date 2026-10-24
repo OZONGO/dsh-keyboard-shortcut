@@ -35,7 +35,7 @@ dsh-keyboard-shortcut/
 ├── src/host/index.js     empty apply (see below)
 ├── src/client/           the browser half, one module per integration
 ├── lib/                  build output, committed
-└── test/                 unit, activation, and manifest tests
+└── test/                 unit, activation, integration, and manifest tests
 ```
 
 ### Why an empty Host half
@@ -72,9 +72,15 @@ bindings they sit beside are already device-local (`localStorage` on Web,
 place means one device's choice cannot rewrite another's, and it keeps the Host
 half a true no-op.
 
-The cost is explicit: a profile reset that clears site data resets the switches.
+The same document also carries the self-delivered bindings (integration 10). That
+is not a coincidence: those bindings exist because the *application's* binding
+store refuses them in this window, so the plugin's own store is the only place
+left, and putting them beside the switches keeps one device's overrides together.
 
-## The nine integrations
+The cost is explicit: a profile reset that clears site data resets the switches
+and those bindings.
+
+## The ten integrations
 
 Each integration reads an interface owned by another package. Those interfaces
 are catalogued here with the reason each is used and what happens when it is
@@ -403,10 +409,28 @@ address. Opening through the sidebar's own API therefore always mints a new tab 
 by design, and there is no per-address lookup on the public face.
 
 **What the plugin does.** It reads the tab inventory — the flat list of
-`{sessionId, tabId, kind, contentId}` the sidebar publishes — looks for a browser
-tab belonging to the session on screen, and reveals it. Only when there is none
-does it open a tab at the status URL. Because `focus` is a no-op for a tab the
-user cannot see, a collapsed column is expanded first.
+`{sessionId, tabId, kind, contentId}` the sidebar publishes — keeps the browser
+tabs belonging to the session on screen, and asks which of them is *showing the
+status page*. Only when none is does it open a tab at the status URL. Because
+`focus` is a no-op for a tab the user cannot see, a collapsed column is expanded
+first.
+
+**Why the page decides, not the tab.** An earlier revision reused any browser
+tab in the session, which produced the reported defect: with a documentation page
+in the sidebar, the key brought that page back instead of opening the status page.
+A tab's identity says nothing about what it is displaying — the user may have
+navigated it anywhere since — and pointing an existing tab at the status page
+would throw away whatever they were reading. So a tab showing another address is
+left alone and a new one is opened beside it.
+
+**How the address is read.** The inventory's `contentId` is
+`sidebar://browser/<uuid>`, an address of the *tab*, not of the page inside it.
+The page's address lives in the browser tab type's own persisted store
+(`dsh.sidebar-browser.v1.<sessionId>`, written on every navigation), which is a
+private shape rather than a contract. The reader reports "unknown" when it is
+missing or shaped differently, and an unknown address is not treated as the
+status page: only the tab this plugin opened, and only until its first navigation
+lands, is reused on that basis.
 
 **Why the tab must belong to the on-screen session.** The inventory spans every
 session, and the sidebar's `focus` only reaches tabs in the mounted layout. A tab
@@ -420,8 +444,9 @@ set the URL — the shortcut needs both, which is why the lookup is done here.
 
 **Failure mode, stated plainly.** If a future sidebar stops publishing the tab
 inventory, or renames the browser kind, the lookup finds nothing and every press
-opens a tab. That is the pre-shortcut behaviour of the sidebar itself, so it
-degrades to something usable rather than to nothing.
+opens a tab. If it stops persisting page addresses, the plugin falls back to the
+tab it opened last and otherwise opens a new one. Both degrade to something
+usable rather than to nothing.
 
 ### 9. The task list — clicking the panel header
 
@@ -445,6 +470,79 @@ of the component — into a store, or onto the projection — this module would 
 clicking a header that no longer exists, find nothing, and report an empty list.
 The remedy is the same as for the other DOM-layer integrations: call the service
 that replaces the click and delete the query.
+
+### 10. The desktop window the registry calls a browser
+
+**The gap.** `@deepseek-ai/dsh-client-shortcuts` classifies its window from a
+single marker, `document.documentElement.dataset.platform`:
+
+```js
+const desktop = document.documentElement.dataset.platform
+return { runtime: desktop === undefined ? 'web' : 'desktop', … }
+```
+
+With the marker the service is a Desktop service: it reads
+`window.dshDesktop.keyboard`, throws `Desktop keyboard bridge unavailable` when
+that is absent, short-circuits `bindingIssue` to "anything goes", and edits are
+validated by nothing but the platform. Without it the service is a Web service:
+defaults must pass `isWebBindingAllowed`, and every `edit` is re-validated with
+`bindingIssue(binding, 'web', platform)` before it is written.
+
+The packaged DSH Desktop shell is Electron over the Web client and publishes no
+`data-platform` marker — its own stylesheet says so outright, because the marker
+would activate a native keyboard bridge the shell does not provide, and the
+service constructor throws without one. The application is therefore classified
+`web:<os>`. Two defects followed directly:
+
+1. **The shortcuts shipped unbound.** `resolveShortcutDefault` looks up
+   `` `${runtime}:${platform}` ``, so `desktop:windows` never matches a window
+   whose profile is `web:windows`. Every default in this plugin is a desktop one,
+   because that is where they work.
+2. **Recording one reported "The application did not accept the change."**
+   `ShortcutPersistence.edit` re-validates the candidate and returns `conflict`
+   for an `issue`, so `Ctrl+Q`, `Ctrl+1`, `Ctrl+2`, `Alt+A` and `Ctrl+L` are all
+   refused — `unsupported-browser` for most of them, `reserved` for `Ctrl+Q` —
+   and the page collapsed every reason into one sentence.
+
+**What the plugin does.** `shell.js` classifies the window the same way the
+registry does (`runtime`, `platform`, `profile`) *and* answers a second question
+the registry does not ask: is this an application window? It says yes for a
+genuine Desktop marker, for `window.dshDesktop` / `window.dshDesktopSetup`, or
+for an Electron user agent. When the two answers disagree — an application window
+the registry calls a browser — the plugin takes over delivery of exactly the
+combinations that disagreement breaks:
+
+- the command's binding is the registry's when the registry holds one, and the
+  plugin's own (from `bindings.js`) otherwise;
+- a recorded combination the registry accepts is written to the registry, so the
+  application's shortcut reference lists it and other plugins can see it;
+- a combination the registry refuses is stored in this plugin's preference
+  document and delivered through `observeFixedInput` (`deliver.js`), but only
+  after `desktopBindingIssue` proves a desktop window would have accepted it;
+- the two paths are mutually exclusive, so a press can never run an action twice.
+
+**Why `observeFixedInput` rather than a private listener.** That hook is the
+registry's own raw-input path: the keyboard layer forwards every keydown to it
+before dispatch, with composition, dead-key, and modal state already computed, and
+each listener may `consume()` the event. A private `keydown` listener would have
+to reproduce all of that, and would fire on strokes a dialog owns. The plugin
+already used this hook for the page keys, whose codes the registry's whitelist
+rejects outright; the same mechanism carries these.
+
+**What it refuses to take.** A combination a desktop window reserves as well —
+<kbd>Ctrl</kbd>+<kbd>C</kbd>, <kbd>Ctrl</kbd>+<kbd>V</kbd>, <kbd>Ctrl</kbd>+
+<kbd>Z</kbd>, … — is never hijacked, because the refusal there is correct and the
+browser really does need the key. Neither is a stroke inside a terminal, inside a
+modal the command did not opt into, one still composing, or one another handler
+already consumed.
+
+**Failure mode, stated plainly.** This reads a classification decision rather than
+a published contract. If a future DSH starts marking its desktop windows — the
+right fix, and the one to look for — `readShell` reports `runtime: 'desktop'`,
+`selfDelivery` goes false, and the registry takes over every binding with no
+change needed here. If the marker appears but the native bridge does not, the
+service constructor throws before this plugin loads at all, which is DSH's
+problem to fix, not something this module can paper over.
 
 ## Failure policy
 

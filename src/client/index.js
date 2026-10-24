@@ -4,9 +4,9 @@
  * Browser half of `dsh-keyboard-shortcut`.
  *
  * This module is the plugin's composition root: it owns the preference store,
- * the permission catalog reader, the notice surface, and every registration the
- * plugin contributes. The behaviour itself lives in the sibling modules, each of
- * which documents the DSH interface it depends on and what it does when that
+ * the shell classification, the notice surface, and every registration the
+ * plugin contributes. The behaviour itself lives in the sibling modules, each
+ * of which documents the DSH interface it depends on and what it does when that
  * interface is absent.
  *
  * ## What it contributes
@@ -16,23 +16,31 @@
  * | Keyboard Shortcuts page | `settings.section` |
  * | Keyboard glyph on its navigation row | DOM patch, see `nav-icon.js` |
  * | Transient action feedback | `shell.overlay` |
- * | Open-settings command | `ctx.shortcuts.register` |
- * | Permission-cycle command | `ctx.shortcuts.register` |
- * | Reasoning-effort commands | `ctx.shortcuts.register` |
- * | Status-page command | `ctx.shortcuts.register`, see `status-page.js` |
- * | Task-list command | `ctx.shortcuts.register`, see `todo-toggle.js` |
+ * | Five application commands | `ctx.shortcuts.register` |
+ * | Self-delivery of refused combinations | `observeFixedInput`, see `deliver.js` |
  * | Previous/next input | `observeFixedInput` only — see `NAV_KEYS` |
  * | Composer Enter remap | capture-phase `keydown`, see `composer-keys.js` |
+ *
+ * ## Two delivery paths, one action table
+ *
+ * A DSH Desktop window built over the Web client is classified as `web:<os>`
+ * by the shortcut registry, so its `desktop:*` defaults never resolve and the
+ * combinations they name cannot even be stored — `shell.js` and `bindings.js`
+ * carry the full explanation. The plugin therefore keeps one action per command
+ * and two ways to reach it: the registry's own dispatch when it holds a
+ * binding, and raw-input delivery when it cannot. Both call the same function,
+ * so the two paths cannot diverge, and a command is self-delivered only while
+ * the registry holds no binding for it, so one press never runs an action twice.
  *
  * ## Dependency policy
  *
  * The Cordis `inject` list is kept to the three services this plugin cannot work
  * without. Everything else — sessions, the model directory, the permission
- * Remote — is reached through `ctx.get` at the moment it is needed, and each
- * command reports "unavailable" when its dependency is absent. That keeps the
- * plugin loading in reduced compositions (a deployment with no model selector,
- * no permission presets, or no turn navigator) instead of leaving a pending
- * fiber that never resolves.
+ * Remote, the right sidebar — is reached through `ctx.get` at the moment it is
+ * needed, and each command reports "unavailable" when its dependency is absent.
+ * That keeps the plugin loading in reduced compositions (a deployment with no
+ * model selector, no permission presets, or no turn navigator) instead of
+ * leaving a pending fiber that never resolves.
  *
  * Command registration is individually guarded: a binding conflict with another
  * plugin logs a warning and skips that one command rather than failing the whole
@@ -59,6 +67,16 @@ import { toggleTodoList } from './todo-toggle.js'
 import { createSettingsPage } from './settings-page.js'
 import { sectionIndex } from './slots.js'
 import { openShortcutSection, reconcileShortcutKey, OPEN_COMMAND_ID, SECTION_ID } from './open-settings.js'
+import { readShell, hijackIssue } from './shell.js'
+import {
+  DEFAULT_BINDINGS,
+  DEFAULTED_COMMANDS,
+  fallbackBinding,
+  hasOverride,
+  normalizeBinding,
+  presentKeys
+} from './bindings.js'
+import { buildDeliveryTable, installDelivery } from './deliver.js'
 
 /** Cordis services this plugin requires before it can mount. */
 export const inject = ['slots', 'locale', 'shortcuts']
@@ -67,87 +85,16 @@ export const inject = ['slots', 'locale', 'shortcuts']
 const SECTION_ORDER = 5
 
 /** Command ids this plugin owns and therefore offers for rebinding. */
-const OWNED_COMMANDS = [
-  OPEN_COMMAND_ID,
-  'keyboard-shortcut.cycle-permission',
-  'keyboard-shortcut.effort-up',
-  'keyboard-shortcut.effort-down',
-  'keyboard-shortcut.status-page',
-  'keyboard-shortcut.toggle-todos'
-]
+const OWNED_COMMANDS = [OPEN_COMMAND_ID, ...DEFAULTED_COMMANDS]
 
-/**
- * Ctrl+Q on the two Device profiles that admit it.
- *
- * `bindingIssue` rejects a `primary` chord on `KeyQ` as reserved everywhere
- * except Desktop Windows and Desktop macOS, which short-circuit the check
- * entirely. Declaring the default only for those profiles keeps registration
- * from throwing on Web and Desktop Linux; an omitted profile is simply unbound,
- * and the user can still assign it from the page.
- *
- * `control` is written literally rather than as `primary` so macOS gets
- * <kbd>Ctrl</kbd>+<kbd>Q</kbd> and not <kbd>Cmd</kbd>+<kbd>Q</kbd>, which would
- * be the system quit shortcut.
- */
-const PERMISSION_DEFAULTS = {
-  'desktop:windows': { code: 'KeyQ', modifiers: ['control'] },
-  'desktop:macos': { code: 'KeyQ', modifiers: ['control'] }
-}
+/** Regions every command here runs in. */
+const REGIONS = ['page', 'editable']
 
-/**
- * Ctrl+1 / Ctrl+2 for reasoning effort.
- *
- * Desktop only: on Web a one-modifier digit chord is not an admitted browser
- * combination, and browsers claim Ctrl+1…Ctrl+8 for tab switching regardless.
- * `Ctrl+2` raises the level and `Ctrl+1` lowers it, matching the reading order
- * of the levels themselves.
- */
-const EFFORT_DOWN_DEFAULTS = {
-  'desktop:windows': { code: 'Digit1', modifiers: ['control'] },
-  'desktop:macos': { code: 'Digit1', modifiers: ['control'] },
-  'desktop:linux': { code: 'Digit1', modifiers: ['control'] }
-}
+/** Attempts allowed for the startup Ctrl+/ reconciliation. */
+const RECONCILE_ATTEMPTS = 20
 
-const EFFORT_UP_DEFAULTS = {
-  'desktop:windows': { code: 'Digit2', modifiers: ['control'] },
-  'desktop:macos': { code: 'Digit2', modifiers: ['control'] },
-  'desktop:linux': { code: 'Digit2', modifiers: ['control'] }
-}
-
-/**
- * Alt+A opens the DeepSeek status page in the right sidebar.
- *
- * Desktop only, and for two independent reasons. On Web the combination fails
- * the browser allowlist — a single non-primary modifier is not an admitted
- * chord there — and `KeyA` with the primary modifier is reserved by the
- * reservation table, so the shortcut could not be declared as <kbd>Ctrl</kbd>+A
- * instead. On Desktop Windows and macOS the reservation check short-circuits
- * entirely, and on Desktop Linux two modifiers including the primary one clear
- * it, so the same declaration is accepted on all three.
- *
- * `alt` is written literally: <kbd>Alt</kbd>+A is what the shortcut is, and the
- * alias `primary` would silently become <kbd>Cmd</kbd>+A on macOS.
- */
-const STATUS_DEFAULTS = {
-  'desktop:windows': { code: 'KeyA', modifiers: ['alt'] },
-  'desktop:macos': { code: 'KeyA', modifiers: ['alt'] },
-  'desktop:linux': { code: 'KeyA', modifiers: ['alt'] }
-}
-
-/**
- * Ctrl+L expands or collapses the task list.
- *
- * Desktop only: <kbd>Ctrl</kbd>+L is not an admitted browser combination, and a
- * browser owns it for "focus the address bar" anyway. `control` is written
- * literally rather than as `primary`, matching the rest of this plugin, so
- * macOS gets <kbd>Ctrl</kbd>+<kbd>L</kbd> rather than the
- * <kbd>Cmd</kbd>+<kbd>L</kbd> the browser and the application both claim.
- */
-const TODO_DEFAULTS = {
-  'desktop:windows': { code: 'KeyL', modifiers: ['control'] },
-  'desktop:macos': { code: 'KeyL', modifiers: ['control'] },
-  'desktop:linux': { code: 'KeyL', modifiers: ['control'] }
-}
+/** Delay between startup reconciliation attempts, in milliseconds. */
+const RECONCILE_DELAY_MS = 250
 
 /**
  * Page keys for prompt navigation.
@@ -169,12 +116,6 @@ const NAV_KEYS = [
   { id: 'nav.keyboard-shortcut.previous', code: 'PageUp', cap: 'PgUp', labelKey: 'command.previousInput' },
   { id: 'nav.keyboard-shortcut.next', code: 'PageDown', cap: 'PgDn', labelKey: 'command.nextInput' }
 ]
-
-/** Attempts allowed for the startup Ctrl+/ reconciliation. */
-const RECONCILE_ATTEMPTS = 20
-
-/** Delay between startup reconciliation attempts, in milliseconds. */
-const RECONCILE_DELAY_MS = 250
 
 /**
  * Resolve the session whose composer the user is working in.
@@ -238,6 +179,9 @@ export function apply(ctx) {
     else console.warn(`[dsh-keyboard-shortcut] ${message}`, error)
   }
 
+  // ── Shell classification ──────────────────────────────────────────────────
+  const shell = readShell({ document: doc })
+
   // ── Preferences ───────────────────────────────────────────────────────────
   const prefs = createPrefs(safeStorage())
   if (typeof window !== 'undefined') {
@@ -292,6 +236,135 @@ export function apply(ctx) {
   }
 
   const currentSessionId = () => activeSessionId(ctx)
+
+  // ── Actions ───────────────────────────────────────────────────────────────
+  /**
+   * One action per command, shared by both delivery paths.
+   *
+   * `available()` answers whether the command can run right now and returns the
+   * locale key to show when it cannot; `run()` performs it. The registry's
+   * `resolve` turns the first into a `blocked` resolution, and self-delivery
+   * turns it into a notice — the same judgement, expressed the way each path
+   * needs.
+   *
+   * @type {Map<string, {available: () => string|undefined, run: () => void}>}
+   */
+  const actions = new Map()
+
+  actions.set('keyboard-shortcut.cycle-permission', {
+    available: () => (sessionFace(ctx, currentSessionId()) === undefined ? 'toast.noSession' : undefined),
+    run: () => {
+      const session = sessionFace(ctx, currentSessionId())
+      if (session === undefined) return
+      void cyclePermissionMode(ctx, permissionCatalog, session).then(
+        (mode) => {
+          notices.show(t('toast.permission', { name: permissionLabel(permissionCatalog, mode.value) }))
+        },
+        (error) => {
+          report(error, 'toast.permissionUnavailable')
+        }
+      )
+    }
+  })
+
+  /**
+   * Build the reasoning-effort action.
+   *
+   * @param delta - `+1` for more effort, `-1` for less.
+   * @param toastKey - Locale key for the success notice.
+   * @returns The action.
+   */
+  const effortAction = (delta, toastKey) => ({
+    available: () => {
+      const sessionId = currentSessionId()
+      const sessions = ctx.get('sessions')
+      if (sessionId === undefined || sessions?.binding?.(sessionId) === undefined) return 'toast.noSession'
+      // Addressed subagent sessions cannot change their own model; their
+      // selection belongs to the parent.
+      if (sessions.subagentAddress?.(sessionId) !== undefined) return 'toast.effortUnavailable'
+      if (ctx.get('modelDirectories') === undefined) return 'toast.effortUnavailable'
+      return undefined
+    },
+    run: () => {
+      const sessionId = currentSessionId()
+      if (sessionId === undefined) return
+      void stepEffort(ctx, sessionId, delta).then(
+        (name) => {
+          notices.show(t(toastKey, { name }))
+        },
+        (error) => {
+          report(error, 'toast.effortUnavailable')
+        }
+      )
+    }
+  })
+
+  actions.set('keyboard-shortcut.effort-down', effortAction(-1, 'toast.effortDown'))
+  actions.set('keyboard-shortcut.effort-up', effortAction(1, 'toast.effortUp'))
+
+  actions.set('keyboard-shortcut.status-page', {
+    // `sidebarRight` is a reflect-provided service, not an injected one: it is
+    // read with `ctx.get` at the moment the key is pressed, so the plugin still
+    // loads in a composition whose sidebar was never mounted.
+    available: () => (ctx.get('sidebarRight') === undefined ? 'toast.sidebarUnavailable' : undefined),
+    run: () => {
+      const sidebar = ctx.get('sidebarRight')
+      if (sidebar === undefined) return
+      try {
+        const outcome = openStatusPage(sidebar)
+        if (outcome === 'no-sidebar') notices.show(t('toast.sidebarUnavailable'))
+        else if (outcome === 'no-session') notices.show(t('toast.noSession'))
+      } catch (error) {
+        report(error, 'toast.sidebarUnavailable')
+      }
+    }
+  })
+
+  actions.set('keyboard-shortcut.toggle-todos', {
+    // The panel only exists while the session has a task list, and the list is
+    // drawn in the composer region, so a blocked resolution here would be a
+    // lie: the key is accepted and the run reports whether there was a list.
+    available: () => (doc === undefined ? 'toast.todoUnavailable' : undefined),
+    run: () => {
+      if (doc === undefined) return
+      try {
+        if (toggleTodoList(doc) === 'unavailable') notices.show(t('toast.todoUnavailable'))
+      } catch (error) {
+        report(error, 'toast.todoUnavailable')
+      }
+    }
+  })
+
+  actions.set(OPEN_COMMAND_ID, {
+    available: () => undefined,
+    run: () => {
+      void openShortcutSection(ctx, sectionLabel).catch((error) => {
+        warn('could not open the shortcut settings', error)
+      })
+    }
+  })
+
+  /**
+   * Run one action from a path that has no resolution to return.
+   *
+   * @param id - Command id.
+   * @returns Nothing.
+   */
+  const runAction = (id) => {
+    const action = actions.get(id)
+    if (action === undefined) return
+    const blocked = action.available()
+    if (blocked !== undefined) {
+      notices.show(t(blocked))
+      return
+    }
+    try {
+      action.run()
+    } catch (error) {
+      report(error)
+    }
+  }
+
   // ── Commands ──────────────────────────────────────────────────────────────
   /**
    * Register one command, tolerating a conflict with another plugin.
@@ -311,169 +384,175 @@ export function apply(ctx) {
     }
   }
 
-  register({
-    id: OPEN_COMMAND_ID,
-    label: () => t('command.openSettings'),
-    aliases: ['keyboard shortcuts', 'keybindings', 'hotkeys'],
-    // No default: the built-in `shortcuts.open` already owns Ctrl+/. The
-    // binding is claimed through the preference layer instead, so this command
-    // does not make registration throw.
-    defaults: {},
-    regions: ['page', 'editable', 'terminal'],
-    modals: [],
-    resolve: () => ({
-      status: 'handled',
-      run: () => {
-        void openShortcutSection(ctx, sectionLabel).catch((error) => {
-          warn('could not open the shortcut settings', error)
-        })
-      }
-    })
-  })
-
-  register({
-    id: 'keyboard-shortcut.cycle-permission',
-    label: () => t('command.cyclePermission'),
-    aliases: ['permission', 'sandbox', 'approval'],
-    defaults: PERMISSION_DEFAULTS,
-    regions: ['page', 'editable'],
-    modals: [],
-    resolve: () => {
-      const sessionId = currentSessionId()
-      const session = sessionFace(ctx, sessionId)
-      if (session === undefined) {
-        return { status: 'blocked', reason: t('toast.noSession') }
-      }
-      return {
-        status: 'handled',
-        run: () => {
-          void cyclePermissionMode(ctx, permissionCatalog, session).then(
-            (mode) => {
-              notices.show(t('toast.permission', { name: permissionLabel(permissionCatalog, mode.value) }))
-            },
-            (error) => {
-              report(error, 'toast.permissionUnavailable')
-            }
-          )
-        }
-      }
-    }
-  })
-
   /**
-   * Build a reasoning-effort command.
+   * Build a command definition around one action.
    *
    * @param id - Command id.
-   * @param delta - `+1` for more effort, `-1` for less.
-   * @param defaults - Per-profile default bindings.
    * @param labelKey - Locale key for the command label.
-   * @param toastKey - Locale key for the success notice.
-   * @returns The command definition.
+   * @param aliases - Search aliases for the shortcut reference.
+   * @returns The definition, ready for `ctx.shortcuts.register`.
    */
-  const effortCommand = (id, delta, defaults, labelKey, toastKey) => ({
+  const command = (id, labelKey, aliases) => ({
     id,
     label: () => t(labelKey),
-    aliases: ['reasoning effort', 'thinking level'],
-    defaults,
-    regions: ['page', 'editable'],
+    aliases,
+    defaults: DEFAULT_BINDINGS[id] ?? {},
+    regions: REGIONS,
     modals: [],
     resolve: () => {
-      const sessionId = currentSessionId()
-      const sessions = ctx.get('sessions')
-      if (sessionId === undefined || sessions?.binding?.(sessionId) === undefined) {
-        return { status: 'blocked', reason: t('toast.noSession') }
-      }
-      // Addressed subagent sessions cannot change their own model; their
-      // selection belongs to the parent.
-      if (sessions.subagentAddress?.(sessionId) !== undefined) {
-        return { status: 'blocked', reason: t('toast.effortUnavailable') }
-      }
-      if (ctx.get('modelDirectories') === undefined) {
-        return { status: 'blocked', reason: t('toast.effortUnavailable') }
-      }
+      const action = actions.get(id)
+      if (action === undefined) return { status: 'blocked', reason: t('toast.noSession') }
+      const blocked = action.available()
+      if (blocked !== undefined) return { status: 'blocked', reason: t(blocked) }
       return {
         status: 'handled',
         run: () => {
-          void stepEffort(ctx, sessionId, delta).then(
-            (name) => {
-              notices.show(t(toastKey, { name }))
-            },
-            (error) => {
-              report(error, 'toast.effortUnavailable')
-            }
-          )
+          runAction(id)
         }
       }
     }
   })
 
+  register(command(OPEN_COMMAND_ID, 'command.openSettings', ['keyboard shortcuts', 'keybindings', 'hotkeys']))
   register(
-    effortCommand(
-      'keyboard-shortcut.effort-down',
-      -1,
-      EFFORT_DOWN_DEFAULTS,
-      'command.effortDown',
-      'toast.effortDown'
-    )
+    command('keyboard-shortcut.cycle-permission', 'command.cyclePermission', ['permission', 'sandbox', 'approval'])
   )
-  register(
-    effortCommand('keyboard-shortcut.effort-up', 1, EFFORT_UP_DEFAULTS, 'command.effortUp', 'toast.effortUp')
+  register(command('keyboard-shortcut.effort-down', 'command.effortDown', ['reasoning effort', 'thinking level']))
+  register(command('keyboard-shortcut.effort-up', 'command.effortUp', ['reasoning effort', 'thinking level']))
+  register(command('keyboard-shortcut.status-page', 'command.statusPage', ['status', 'deepseek status', 'service status']))
+  register(command('keyboard-shortcut.toggle-todos', 'command.toggleTodos', ['todo', 'task list', 'checklist']))
+
+  // ── Catalog readers ───────────────────────────────────────────────────────
+  /**
+   * Read the shortcut catalog as a map by command id.
+   *
+   * @returns The map; empty when the service is not ready.
+   */
+  const catalogById = () => {
+    const rows = ctx.shortcuts?.catalog?.getSnapshot?.()
+    return Array.isArray(rows) ? new Map(rows.map((row) => [row.id, row])) : new Map()
+  }
+
+  /**
+   * Ask the registry to describe a candidate combination.
+   *
+   * The registry throws for a code outside its whitelist rather than returning
+   * an issue, so a hostile candidate is reported as `unsupported-key` instead of
+   * escaping into the recorder.
+   *
+   * @param binding - A normalized binding.
+   * @returns `{issue, conflicts}`; `issue` is `undefined` when the registry would
+   * accept the combination.
+   */
+  const describe = (binding) => {
+    try {
+      const described = ctx.shortcuts.describeBinding(binding)
+      return { issue: described?.issue ?? null, conflicts: described?.conflicts ?? [] }
+    } catch {
+      return { issue: 'unsupported-key', conflicts: [] }
+    }
+  }
+
+  /**
+   * Test whether a combination is free.
+   *
+   * @param id - The command asking; its own row never conflicts with itself.
+   * @param binding - A normalized binding.
+   * @returns Whether no other command holds the combination.
+   */
+  const isFree = (id, binding) => describe(binding).conflicts.filter((value) => value !== id).length === 0
+
+  /**
+   * Clear a command's registry override.
+   *
+   * Used before handing a command to self-delivery, so the two paths can never
+   * hold the same action at once.
+   *
+   * @param id - Command id.
+   * @returns Nothing.
+   */
+  const clearRegistryBinding = async (id) => {
+    const row = catalogById().get(id)
+    if (row?.modified !== true) return
+    const snapshot = ctx.shortcuts.config.getSnapshot()
+    if (snapshot.status !== 'ready') return
+    try {
+      await ctx.shortcuts.edit({ type: 'reset', id }, snapshot.revision)
+    } catch (error) {
+      warn(`could not clear the registry binding for "${id}"`, error)
+    }
+  }
+
+  // ── Self-delivery ─────────────────────────────────────────────────────────
+  /**
+   * Build the delivery table from the current catalog and preferences.
+   *
+   * A command is delivered here only when the registry holds no binding for it,
+   * the combination is legal in a desktop window, and no other command claims
+   * it. Anything else is the registry's business.
+   *
+   * @returns The table.
+   */
+  const computeDeliveryTable = () => {
+    if (shell.selfDelivery !== true) return new Map()
+    const rows = catalogById()
+    const bindings = prefs.getSnapshot().bindings
+    const entries = []
+    for (const id of DEFAULTED_COMMANDS) {
+      if (rows.get(id)?.binding !== null && rows.get(id)?.binding !== undefined) continue
+      const binding = fallbackBinding(id, bindings, shell.platform)
+      if (binding === null) continue
+      // `hijackIssue` is the plugin's own gate, and it is stricter than the
+      // registry's Desktop verdict on purpose: a combination the browser needs
+      // (Ctrl+C, Ctrl+V, …) is left to the browser even though a Desktop service
+      // would have accepted it. See its doc.
+      if (hijackIssue(binding, shell.platform) !== null) continue
+      if (!isFree(id, binding)) continue
+      entries.push({ id, binding, regions: REGIONS, modals: [] })
+    }
+    return buildDeliveryTable(entries)
+  }
+
+  /**
+   * The delivery table, rebuilt only when its inputs change.
+   *
+   * The listener runs on every keydown, so recomputing there would mean five
+   * `describeBinding` calls per keystroke — each of which walks the whole
+   * catalog. The cache is keyed on the two observables that feed the table, and
+   * both publish a fresh object on change, so identity is enough.
+   *
+   * @type {{catalog: unknown, bindings: unknown, table: Map}|undefined}
+   */
+  let deliveryCache
+
+  /**
+   * Read the delivery table, recomputing it when the catalog or preferences moved.
+   *
+   * @returns The table.
+   */
+  const deliveryTable = () => {
+    if (shell.selfDelivery !== true) return new Map()
+    const catalog = ctx.shortcuts?.catalog?.getSnapshot?.()
+    const bindings = prefs.getSnapshot().bindings
+    if (deliveryCache !== undefined && deliveryCache.catalog === catalog && deliveryCache.bindings === bindings) {
+      return deliveryCache.table
+    }
+    const table = computeDeliveryTable()
+    deliveryCache = { catalog, bindings, table }
+    return table
+  }
+
+  ctx.effect(
+    () =>
+      installDelivery(
+        ctx.shortcuts,
+        deliveryTable,
+        (id) => {
+          runAction(id)
+        }
+      ),
+    'keyboard-shortcut: self-delivered shortcuts'
   )
-
-  register({
-    id: 'keyboard-shortcut.status-page',
-    label: () => t('command.statusPage'),
-    aliases: ['status', 'deepseek status', 'service status'],
-    defaults: STATUS_DEFAULTS,
-    regions: ['page', 'editable'],
-    modals: [],
-    resolve: () => {
-      // `sidebarRight` is a reflect-provided service, not an injected one: it is
-      // read with `ctx.get` at the moment the key is pressed, so the plugin still
-      // loads in a composition whose sidebar was never mounted.
-      const sidebar = ctx.get('sidebarRight')
-      if (sidebar === undefined) {
-        return { status: 'blocked', reason: t('toast.sidebarUnavailable') }
-      }
-      return {
-        status: 'handled',
-        run: () => {
-          try {
-            const outcome = openStatusPage(sidebar)
-            if (outcome === 'no-sidebar') notices.show(t('toast.sidebarUnavailable'))
-            else if (outcome === 'no-session') notices.show(t('toast.noSession'))
-          } catch (error) {
-            report(error, 'toast.sidebarUnavailable')
-          }
-        }
-      }
-    }
-  })
-
-  register({
-    id: 'keyboard-shortcut.toggle-todos',
-    label: () => t('command.toggleTodos'),
-    aliases: ['todo', 'task list', 'checklist'],
-    defaults: TODO_DEFAULTS,
-    regions: ['page', 'editable'],
-    modals: [],
-    resolve: () => {
-      // The panel only exists while the session has a task list, and the list is
-      // drawn in the composer region, so a blocked resolution here would be a
-      // lie: the key is accepted and the run reports whether there was a list.
-      if (doc === undefined) return { status: 'blocked', reason: t('toast.todoUnavailable') }
-      return {
-        status: 'handled',
-        run: () => {
-          try {
-            if (toggleTodoList(doc) === 'unavailable') notices.show(t('toast.todoUnavailable'))
-          } catch (error) {
-            report(error, 'toast.todoUnavailable')
-          }
-        }
-      }
-    }
-  })
 
   // ── Prompt navigation ─────────────────────────────────────────────────────
   // Page Up and Page Down carry no modifier and cannot be published as fixed
@@ -521,7 +600,16 @@ export function apply(ctx) {
   }
 
   // ── Settings page ─────────────────────────────────────────────────────────
-  const service = createService(ctx, prefs, t, notices, warn)
+  const service = createService({
+    ctx,
+    prefs,
+    shell,
+    t,
+    warn,
+    catalogById,
+    describe,
+    clearRegistryBinding
+  })
 
   ctx.slots.inject('settings.section', () =>
     ctx.slots.register(
@@ -589,19 +677,101 @@ export function apply(ctx) {
 }
 
 /**
+ * Decide where a recorded combination should be stored.
+ *
+ * Extracted from the save path because it is the plugin's central judgement and
+ * the source of both reported defects: the wrong answer here is what made
+ * recording a shortcut report "the application did not accept the change".
+ *
+ * @param options - The candidate and the facts the decision needs.
+ * @param options.binding - A normalized binding.
+ * @param options.platform - `windows`, `macos`, or `linux`.
+ * @param options.selfDelivery - Whether this window needs the plugin's own
+ * delivery (see `shell.js`).
+ * @param options.registryIssue - The registry's verdict: `null` when it would
+ * accept the combination.
+ * @param options.conflicts - Commands already holding the combination, this one
+ * excluded.
+ * @returns `{target: 'registry'}` when the registry should store it,
+ * `{target: 'plugin'}` when the plugin must, or `{target: 'refused', issue}`.
+ */
+export function decideStorage(options) {
+  const { binding, platform, selfDelivery, registryIssue, conflicts } = options
+  if (binding === null || binding === undefined) return { target: 'refused', issue: 'modifier-required' }
+  if (binding.modifiers.length === 0) return { target: 'refused', issue: 'modifier-required' }
+  // A conflict is a conflict wherever the binding is stored: the registry's
+  // conflict list is a property of the combination, not of its owner.
+  if (Array.isArray(conflicts) && conflicts.length > 0) {
+    return { target: 'refused', issue: 'conflict', conflicts }
+  }
+  if (registryIssue === null || registryIssue === undefined) return { target: 'registry' }
+  // The registry refuses it. That is only a misclassification when this plugin
+  // may take the combination at all. `hijackIssue` is the gate, and it is
+  // stricter than the registry's Desktop verdict because this plugin reads raw
+  // DOM events in a document where the browser owns copy, paste, undo, and
+  // select-all. See `shell.js`.
+  if (selfDelivery !== true) return { target: 'refused', issue: registryIssue }
+  const blocked = hijackIssue(binding, platform)
+  if (blocked !== null) return { target: 'refused', issue: blocked }
+  return { target: 'plugin' }
+}
+
+/**
  * Build the faces the settings page renders from.
  *
- * @param ctx - The client plugin context.
- * @param prefs - The preference store.
- * @param t - The plugin's locale reader.
- * @param notices - The notice store.
- * @param warn - The plugin's warning reporter.
+ * ## Why the page no longer reads the catalog directly
+ *
+ * A catalog row reports the *registry's* binding, which is empty for every
+ * command this window cannot store — the case this plugin exists to work
+ * around. The page therefore renders an effective row per owned command: the
+ * registry's binding when there is one, the plugin's own when there is not, and
+ * a `source` telling the two apart. Foreign rows still come straight from the
+ * catalog, because they are not this plugin's to describe differently.
+ *
+ * @param deps - The plugin's shared faces: `ctx`, the preference store, the
+ * shell classification, the locale reader, a warning reporter, and the three
+ * catalog helpers (`catalogById`, `describe`, `clearRegistryBinding`).
  * @returns The service object consumed by `createSettingsPage`.
  */
-function createService(ctx, prefs, t, notices, warn) {
+export function createService(deps) {
+  const { ctx, prefs, shell, t, warn, catalogById, describe, clearRegistryBinding } = deps
+
+  /**
+   * Describe one owned command as the page should show it.
+   *
+   * @param id - Command id.
+   * @returns The row.
+   */
+  const ownedRow = (id) => {
+    const rows = catalogById()
+    const row = rows.get(id)
+    const bindings = prefs.getSnapshot().bindings
+    const registryBound = row?.binding !== null && row?.binding !== undefined
+    const binding = registryBound ? row.binding : fallbackBinding(id, bindings, shell.platform)
+    const keys = registryBound ? row.keys : presentKeys(binding, shell.platform)
+    const modified = registryBound
+      ? row.modified === true
+      : hasOverride(bindings, id)
+    return {
+      id,
+      label: row?.label ?? (() => id),
+      binding: binding ?? null,
+      keys: keys ?? [],
+      modified,
+      // The registry's own issue only describes the registry's binding; a
+      // self-delivered combination is legal by construction.
+      issue: registryBound ? (row.issue ?? null) : null,
+      conflicts: registryBound ? (row.conflicts ?? []) : [],
+      source: registryBound ? 'registry' : binding === null ? 'unbound' : 'plugin'
+    }
+  }
+
   return {
     /** Command ids editable from the page. */
     ownedCommandIds: new Set(OWNED_COMMANDS),
+
+    /** Whether this window needs the plugin's own delivery. */
+    selfDelivery: shell.selfDelivery === true,
 
     /**
      * Fixed keys this plugin handles outside the shortcut registry.
@@ -620,6 +790,26 @@ function createService(ctx, prefs, t, notices, warn) {
         hint: t('row.fixedHint')
       })),
 
+    /**
+     * The effective rows for the commands this plugin owns.
+     *
+     * @returns One row per owned command, in id order.
+     */
+    ownedRows: () => OWNED_COMMANDS.map(ownedRow).sort((left, right) => left.id.localeCompare(right.id)),
+
+    /**
+     * The rows owned by other plugins and by DSH itself.
+     *
+     * @returns The catalog minus this plugin's own commands.
+     */
+    foreignRows: () => {
+      const rows = ctx.shortcuts?.catalog?.getSnapshot?.()
+      const list = Array.isArray(rows) ? rows : []
+      return list
+        .filter((row) => !OWNED_COMMANDS.includes(row.id))
+        .sort((left, right) => left.id.localeCompare(right.id))
+    },
+
     getCatalog: () => ctx.shortcuts.catalog.getSnapshot(),
     subscribeCatalog: (listener) => ctx.shortcuts.catalog.subscribe(listener),
 
@@ -634,21 +824,70 @@ function createService(ctx, prefs, t, notices, warn) {
     /**
      * Persist one binding change.
      *
+     * Three outcomes, and the order matters:
+     *
+     * 1. a combination the registry accepts is written there, so the
+     *    application's own shortcut reference lists it and other plugins can
+     *    see the row;
+     * 2. a combination the registry refuses *only* because this window is
+     *    classified as a browser is stored in this plugin's preference document
+     *    and delivered from the raw input stream;
+     * 3. anything else is refused, and the reason is returned so the page can
+     *    say what happened instead of "the application did not accept the
+     *    change".
+     *
      * @param id - Command id.
-     * @param binding - The new binding, or the string `'reset'` to restore the
-     * command's own default.
-     * @returns `'saved'` or a failure classification.
+     * @param binding - The new binding, or the string `'reset'`.
+     * @returns A classified outcome: `{status: 'saved'}`, or a status with the
+     * reason it was refused.
      */
     saveBinding: async (id, binding) => {
-      const snapshot = ctx.shortcuts.config.getSnapshot()
-      if (snapshot.status === 'unreadable') return 'unreadable'
-      const edit =
-        binding === 'reset' ? { type: 'reset', id } : { type: 'set', id, binding }
-      const result = await ctx.shortcuts.edit(edit, snapshot.revision)
-      if (result.status !== 'saved') {
-        notices.show(t(result.status === 'conflict' ? 'status.failed' : 'status.failed'))
+      if (!OWNED_COMMANDS.includes(id)) return { status: 'not-owned' }
+
+      if (binding === 'reset') {
+        prefs.setBinding(id, 'reset')
+        const snapshot = ctx.shortcuts.config.getSnapshot()
+        if (snapshot.status === 'unreadable') return { status: 'unreadable' }
+        if (catalogById().get(id)?.modified === true) {
+          const result = await ctx.shortcuts.edit({ type: 'reset', id }, snapshot.revision)
+          if (result.status !== 'saved') return { status: result.status }
+        }
+        return { status: 'saved' }
       }
-      return result.status
+
+      const candidate = normalizeBinding(binding, shell.platform)
+      if (candidate === null) return { status: 'refused', issue: 'modifier-required' }
+
+      const described = describe(candidate)
+      const decision = decideStorage({
+        binding: candidate,
+        platform: shell.platform,
+        selfDelivery: shell.selfDelivery,
+        registryIssue: described.issue,
+        conflicts: described.conflicts.filter((value) => value !== id)
+      })
+      if (decision.target === 'refused') {
+        return { status: 'refused', issue: decision.issue, conflicts: decision.conflicts }
+      }
+
+      if (decision.target === 'registry') {
+        const snapshot = ctx.shortcuts.config.getSnapshot()
+        if (snapshot.status === 'unreadable') return { status: 'unreadable' }
+        // The registry takes it, so the plugin must stop delivering its own:
+        // otherwise one press would run the action twice.
+        prefs.setBinding(id, 'reset')
+        const result = await ctx.shortcuts.edit({ type: 'set', id, binding: candidate }, snapshot.revision)
+        if (result.status !== 'saved') {
+          return { status: result.status, issue: result.issue ?? undefined, conflicts: result.conflicts }
+        }
+        return { status: 'saved' }
+      }
+
+      // Clear any registry binding first, for the same reason in reverse: a
+      // command must never be live on both paths at once.
+      await clearRegistryBinding(id)
+      prefs.setBinding(id, candidate)
+      return { status: 'saved' }
     },
 
     /**
@@ -682,3 +921,5 @@ function safeStorage() {
     return undefined
   }
 }
+
+export { OWNED_COMMANDS, NAV_KEYS }

@@ -113,10 +113,9 @@ function loadClient(require) {
  *
  * @param provided - Service names that resolve. Anything else resolves to
  * `undefined`, which is what an uninjected service returns in a real tree.
- * @param options - Recording options.
  * @returns The context plus the recorded registrations.
  */
-function fakeContext(provided, options = {}) {
+function fakeContext(provided) {
   const effects = []
   const slots = []
   const commands = []
@@ -178,6 +177,84 @@ function fakeContext(provided, options = {}) {
     describeBinding: () => ({ keys: [], conflicts: [] })
   }
   return { context, effects, slots, commands, messages, observers }
+}
+
+/**
+ * Activate the plugin the way the client kernel does.
+ *
+ * `readShell` reads `window` at activation, so the Desktop marker has to be in
+ * place before `apply` runs and gone afterwards — otherwise one case would
+ * classify the next one.
+ *
+ * @param options - `desktop` installs the `window.dshDesktop` marker the
+ * packaged Desktop shell publishes; `catalog` replaces the shortcut catalog the
+ * fake service reports.
+ * @returns The recorded context and a `press` helper that feeds one raw input to
+ * every installed observer.
+ */
+function activate(options = {}) {
+  const previous = globalThis.window
+  if (options.desktop === true) {
+    // The marker is what `readShell` looks for; the listener methods are what
+    // the preference store's cross-tab hook needs, and a real window has both.
+    globalThis.window = {
+      dshDesktop: { protocolVersion: 1 },
+      addEventListener() {},
+      removeEventListener() {}
+    }
+  }
+  try {
+    const exports = loadClient((spec) => {
+      if (spec === 'react') return {}
+      throw new Error(`unexpected external: ${spec}`)
+    })
+    const recorded = fakeContext({ locale: localeService() })
+    if (options.catalog !== undefined) {
+      recorded.context.shortcuts.catalog = { getSnapshot: () => options.catalog, subscribe: () => () => {} }
+    }
+    exports.apply(recorded.context)
+
+    /**
+     * Feed one raw input to every observer, the way the keyboard layer does.
+     *
+     * The observers are independent listeners rather than a single one, and
+     * their install order is an implementation detail, so the tests drive all of
+     * them instead of indexing into the list.
+     *
+     * @param gesture - Gesture fields to override.
+     * @param context - Input context fields to override.
+     * @returns The consumed flags, one per observer.
+     */
+    const press = (gesture, context = {}) => {
+      const results = []
+      for (const observer of recorded.observers) {
+        let consumed = false
+        observer({
+          type: 'keydown',
+          gesture: {
+            composing: false,
+            defaultPrevented: false,
+            alt: false,
+            control: false,
+            meta: false,
+            shift: false,
+            ...gesture
+          },
+          context: { modal: null, region: 'page', ...context },
+          consume: () => {
+            consumed = true
+          }
+        })
+        results.push(consumed)
+      }
+      return results
+    }
+
+    return { ...recorded, press }
+  } finally {
+    if (previous === undefined) delete globalThis.window
+    else globalThis.window = previous
+  }
 }
 
 /**
@@ -294,31 +371,63 @@ describe('client half activation', () => {
   })
 
   it('subscribes to raw fixed input so the page keys still work', () => {
-    const provided = { locale: localeService() }
-    const { context, observers } = fakeContext(provided)
+    const { observers, press } = activate()
 
-    const exports = loadClient((spec) => {
-      if (spec === 'react') return {}
-      throw new Error(`unexpected external: ${spec}`)
-    })
-    exports.apply(context)
-
-    // The observer is the *only* mechanism behind prompt navigation, so losing
-    // it would silently disable Page Up/Down with no registration to blame.
-    assert.equal(observers.length, 1, 'exactly one fixed-input observer must be installed')
+    // Two observers are installed and they answer different questions: one
+    // navigates on a bare page key, one delivers combinations the registry
+    // cannot hold. Losing the first would silently disable Page Up/Down with no
+    // registration to blame, so it is asserted by behaviour rather than count.
+    assert.equal(observers.length, 2, 'both raw-input observers must be installed')
 
     // A bare Page Down is navigation; the same key with a modifier is not.
-    const seen = []
-    const input = (gesture) => ({
-      type: 'keydown',
-      gesture: { composing: false, defaultPrevented: false, alt: false, control: false, meta: false, shift: false, ...gesture },
-      context: { modal: null, region: 'page' },
-      consume: () => seen.push('consumed')
+    assert.deepEqual(press({ code: 'KeyA' }), [false, false], 'an unrelated key must be ignored')
+    assert.deepEqual(press({ code: 'PageDown', control: true }), [false, false], 'a modified page key belongs to someone else')
+  })
+
+  it('self-delivers the combinations the registry refuses in a desktop window', () => {
+    // This is the reported bug: in the DSH Desktop shell the shortcut service
+    // classifies the window as `web:<os>`, so its `desktop:*` defaults never
+    // resolve and the shortcuts ship unbound. The plugin has to deliver them
+    // itself.
+    //
+    // Ctrl+1 is used rather than Ctrl+Q because the permission-cycle default
+    // deliberately omits `desktop:linux` — Ctrl+Q is reserved there — and this
+    // suite runs on whatever device Node reports.
+    const { press } = activate({ desktop: true })
+
+    assert.ok(press({ code: 'Digit1', control: true }).includes(true), 'the refused default must still be delivered')
+
+    // The same stroke without its modifier is ordinary typing, not a shortcut.
+    assert.deepEqual(press({ code: 'Digit1' }), [false, false], 'a bare key must not be taken')
+
+    // A reserved combination is never hijacked, even in a desktop window:
+    // Ctrl+C belongs to copy, not to this plugin.
+    assert.deepEqual(press({ code: 'KeyC', control: true }), [false, false], 'a reserved combination must be left alone')
+  })
+
+  it('does not self-deliver in a window the registry classifies correctly', () => {
+    // A genuine Desktop service already delivers these bindings. Delivering
+    // them here as well would run each action twice.
+    const { press } = activate()
+    assert.deepEqual(press({ code: 'Digit1', control: true }), [false, false], 'a browser window must leave the combination alone')
+  })
+
+  it('leaves a combination the registry already holds to the registry', () => {
+    // The two paths must be exclusive, or one press runs the action twice.
+    const { press } = activate({
+      desktop: true,
+      catalog: [
+        {
+          id: 'keyboard-shortcut.effort-down',
+          binding: { code: 'Digit1', modifiers: ['control'] },
+          keys: ['Control', '+', '1'],
+          modified: false,
+          issue: null,
+          conflicts: []
+        }
+      ]
     })
-    observers[0](input({ code: 'KeyA' }))
-    assert.deepEqual(seen, [], 'an unrelated key must be ignored')
-    observers[0](input({ code: 'PageDown', control: true }))
-    assert.deepEqual(seen, [], 'a modified page key belongs to someone else')
+    assert.deepEqual(press({ code: 'Digit1', control: true }), [false, false], 'a registry-bound command must not also be self-delivered')
   })
 
   it('survives a shortcut registration that conflicts with another plugin', () => {

@@ -89,21 +89,27 @@ The switch is off by default.
 
 ## Configuration
 
-The plugin reads two preferences from browser storage. Both are off-by-default
-except the shortcut takeover, and both are per device.
+The plugin reads two switches and one binding table from browser storage. Both
+switches are off-by-default except the shortcut takeover, and all of it is per
+device.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `optimizeComposerKeys` | `false` | Rotate the composer's Enter gestures |
 | `takeOverShortcutKey` | `true` | Give <kbd>Ctrl</kbd>+<kbd>/</kbd> to this plugin |
+| `bindings` | `{}` | Combinations this plugin delivers itself (see below) |
 
 Preferences live in `localStorage` under `dsh.keyboard-shortcut.v1`, beside the
 key bindings DSH itself stores per device. They are not in the Host settings
 document, so one machine's choice cannot rewrite another's.
 
-Changing a binding through the settings page writes to the same store DSH's own
-shortcut editor uses: `localStorage` on Web, and `userData/keybindings.json`
-under Electron.
+Changing a binding through the settings page writes to DSH's own shortcut store —
+`localStorage` on Web, `userData/keybindings.json` under Electron — whenever the
+registry accepts the combination, so the binding also appears in DSH's shortcut
+reference. In the DSH Desktop shell, which the shortcut service classifies as a
+browser, a few combinations cannot be stored there; those are kept in
+`bindings` and delivered by the plugin instead, and the settings page says so on
+the row.
 
 ## Permissions
 
@@ -121,12 +127,23 @@ built-in picker runs. It performs no filesystem access and no network requests.
   modifier is refused, and both keys are spoken for. All five commands exist on
   every platform and can be bound by hand; they simply ship unbound where the
   combination cannot work.
-- **The status-page shortcut reuses an open page.** The sidebar browser
+- **The DSH Desktop shell is classified as a browser by the shortcut service.**
+  It publishes no `html[data-platform]` marker — that marker would make the
+  service demand a native keyboard bridge the shell does not provide, and the
+  service throws without one — so `desktop:*` defaults never resolve and the
+  registry refuses to store the combinations above. The plugin detects the
+  window itself and delivers them through `observeFixedInput`, the same raw-input
+  path the page keys use. A registry binding always wins, so one press never runs
+  an action twice, and a combination a desktop window also reserves
+  (<kbd>Ctrl</kbd>+<kbd>C</kbd>, <kbd>Ctrl</kbd>+<kbd>V</kbd>, …) is never taken
+  over. See [docs/shortcuts.md](docs/shortcuts.md).
+- **The status-page shortcut reuses a page, not a tab.** The sidebar browser
   registers itself as a tab type that may appear more than once, so opening it
   through the sidebar's own API always mints a new tab. The plugin therefore
-  looks for an existing browser tab first and reveals it, expanding the column
-  if it is collapsed. A tab belonging to another session is ignored, because the
-  sidebar only reveals tabs in the session on screen.
+  looks for a browser tab that is *showing the status page* and reveals it,
+  expanding the column if it is collapsed. A tab on another address is left alone
+  and the status page opens beside it, and a tab belonging to another session is
+  ignored, because the sidebar only reveals tabs in the session on screen.
 - **The task-list toggle clicks the panel header.** DSH keeps the collapsed
   state inside the panel component and exposes no handle, so the shortcut drives
   the same button a click would. A session with no task list shows nothing to
@@ -144,6 +161,10 @@ built-in picker runs. It performs no filesystem access and no network requests.
   The keyboard layer forwards every keydown to `observeFixedInput` regardless of
   registration, so the keys work; they just have no catalog row, and the settings
   page lists them from a local table as non-rebindable rows.
+- **A self-delivered binding is invisible to DSH's shortcut reference.** It is
+  held by this plugin, so only this plugin's settings page lists it. The row says
+  so; if DSH later marks its desktop windows, every binding returns to the
+  registry and this limitation disappears.
 - **The composer remap is a DOM-layer integration.** The composer's keymap is
   private to `dsh-client-ui-conversation`; the option rewrites an event's
   modifier flags rather than reimplementing the send logic. See

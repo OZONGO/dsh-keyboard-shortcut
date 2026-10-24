@@ -3,9 +3,18 @@
  *
  * The page is the plugin's visible surface, so this exercises it the way the
  * settings shell does — through the component the registration hands to
- * `settings.section` — and asserts that it renders the three sections, that a
- * row shows its binding, that the read-only table is actually read-only, and
- * that the preference switch calls back.
+ * `settings.section` — and asserts that it renders the four sections, that a row
+ * shows its binding, that the read-only table is actually read-only, and that
+ * the preference switch calls back.
+ *
+ * ## Why the service is shaped like the plugin's own
+ *
+ * The page no longer filters the catalog itself. A catalog row carries the
+ * *registry's* binding, which is empty for every command this window cannot
+ * store — the case the plugin exists to work around — so the service publishes
+ * effective rows (`ownedRows`, `foreignRows`) instead and the page renders them
+ * as given. These tests therefore build the service the same way `index.js`
+ * does, rather than pretending the catalog is the source of truth.
  *
  * Rendering goes through `react-dom/server`, which needs no DOM. That is also
  * why every `useSyncExternalStore` call passes a `getServerSnapshot`: without it
@@ -18,24 +27,51 @@ import { describe, it } from 'node:test'
 import { createElement as h } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-import { createSettingsPage } from '../src/client/settings-page.js'
+import { createSettingsPage, describeFailure } from '../src/client/settings-page.js'
 
 /** The class prefix the page uses for its rows. */
 const ROW = 'dshKbd_row'
 
 /**
+ * A row for a command this plugin owns, delivered by the registry.
+ *
+ * @param overrides - Fields to replace.
+ * @returns The row.
+ */
+function ownedRow(overrides = {}) {
+  return {
+    id: 'keyboard-shortcut.effort-up',
+    label: () => 'Increase reasoning effort',
+    binding: { code: 'Digit2', modifiers: ['control'] },
+    keys: ['Control', '+', '2'],
+    modified: false,
+    issue: null,
+    conflicts: [],
+    source: 'registry',
+    ...overrides
+  }
+}
+
+/** A row owned by another plugin. */
+const FOREIGN_ROW = {
+  id: 'session.new',
+  label: () => 'New session',
+  binding: { code: 'KeyN', modifiers: ['primary'] },
+  keys: ['Control', '+', 'N'],
+  modified: false,
+  issue: null,
+  conflicts: []
+}
+
+/**
  * Build the service object the page renders from.
  *
- * `fixedKeys` defaults to the page keys the plugin reads from the raw input
- * stream. They have no catalog row — see `test/key-codes.test.mjs` for why — so
- * the page renders them from this local table, and a stub that omitted it would
- * leave the whole section empty without any other assertion noticing.
- *
- * @param options - Catalog, preferences, fixed keys, and recorder.
- * @returns The service face.
+ * @param options - Owned rows, foreign rows, preferences, fixed keys, and the
+ * save result.
+ * @returns The service face plus the writes it recorded.
  */
 function serviceFor(options = {}) {
-  const prefs = { optimizeComposerKeys: false, takeOverShortcutKey: true, ...options.prefs }
+  const prefs = { optimizeComposerKeys: false, takeOverShortcutKey: true, bindings: {}, ...options.prefs }
   const fixed =
     options.fixed ??
     [
@@ -43,9 +79,13 @@ function serviceFor(options = {}) {
       { id: 'nav.keyboard-shortcut.next', label: 'Go to the next input', keys: ['PgDn'], hint: 'Read directly.' }
     ]
   const writes = []
-  return {
+  const saved = options.saved ?? { status: 'saved' }
+  const service = {
     writes,
-    ownedCommandIds: new Set(options.owned ?? ['keyboard-shortcut.effort-up']),
+    ownedCommandIds: new Set((options.owned ?? [ownedRow()]).map((row) => row.id)),
+    selfDelivery: options.selfDelivery ?? false,
+    ownedRows: () => options.owned ?? [ownedRow()],
+    foreignRows: () => options.foreign ?? [],
     getCatalog: () => options.catalog ?? [],
     subscribeCatalog: () => () => {},
     getPrefs: () => prefs,
@@ -54,11 +94,15 @@ function serviceFor(options = {}) {
       writes.push([key, value])
       prefs[key] = value
     },
-    describeBinding: () => ({ keys: [], conflicts: [] }),
+    describeBinding: options.describeBinding ?? (() => ({ keys: [], conflicts: [] })),
     fixedKeys: () => fixed,
-    saveBinding: async () => 'saved',
+    saveBinding: async (id, binding) => {
+      writes.push([id, binding])
+      return saved
+    },
     setRecording: async () => {}
   }
+  return service
 }
 
 /**
@@ -89,31 +133,9 @@ function count(haystack, needle) {
   return haystack.split(needle).length - 1
 }
 
-/** A row for a command this plugin owns. */
-const OWNED_ROW = {
-  id: 'keyboard-shortcut.effort-up',
-  label: () => 'Increase reasoning effort',
-  binding: { code: 'Digit2', modifiers: ['control'] },
-  keys: ['Ctrl', '2'],
-  modified: false,
-  issue: null,
-  conflicts: []
-}
-
-/** A row owned by another plugin. */
-const FOREIGN_ROW = {
-  id: 'session.new',
-  label: () => 'New session',
-  binding: { code: 'KeyN', modifiers: ['primary'] },
-  keys: ['Ctrl', 'N'],
-  modified: false,
-  issue: null,
-  conflicts: []
-}
-
 describe('settings page rendering', () => {
   it('renders the page description and all four sections', () => {
-    const markup = render(serviceFor({ catalog: [OWNED_ROW, FOREIGN_ROW] }))
+    const markup = render(serviceFor({ foreign: [FOREIGN_ROW] }))
     assert.match(markup, /t:page\.description/u)
     for (const key of [
       'section.plugin.title',
@@ -121,24 +143,22 @@ describe('settings page rendering', () => {
       'section.input.title',
       'section.core.title'
     ]) {
-      assert.match(markup, new RegExp(`t:${key.replace('.', '\\.')}`, 'u'), `missing ${key}`)
+      assert.ok(markup.includes(`t:${key}`), `missing ${key}`)
     }
   })
 
   it('shows an owned command with its keycaps and an edit control', () => {
-    const markup = render(serviceFor({ catalog: [OWNED_ROW] }))
+    const markup = render(serviceFor())
     assert.match(markup, /Increase reasoning effort/u)
-    assert.match(markup, /Ctrl/u)
+    assert.match(markup, /Control/u)
     assert.match(markup, /2/u)
     assert.match(markup, /t:row\.change/u, 'an owned row must offer an edit control')
   })
 
   it('lists a foreign command without an edit control', () => {
-    const markup = render(serviceFor({ catalog: [FOREIGN_ROW] }))
+    const markup = render(serviceFor({ owned: [], foreign: [FOREIGN_ROW] }))
     assert.match(markup, /New session/u)
-    assert.match(markup, /Ctrl/u)
-    // Only one section is populated here, so the page renders exactly one row
-    // with no edit affordance.
+    assert.match(markup, /Control/u)
     assert.doesNotMatch(markup, /t:row\.change/u, 'a foreign row must be read-only')
   })
 
@@ -146,8 +166,7 @@ describe('settings page rendering', () => {
     // `presentBinding` already interleaves ASCII plus tokens on Windows
     // (['Ctrl', '+', 'Q']). The page used to prepend one of its own to every
     // label after the first, which produced 'Ctrl + + + Q' — the reported bug.
-    const windowsRow = { ...OWNED_ROW, keys: ['Ctrl', '+', 'Q'] }
-    const markup = render(serviceFor({ catalog: [windowsRow] }))
+    const markup = render(serviceFor({ owned: [ownedRow({ keys: ['Ctrl', '+', 'Q'] })] }))
     assert.equal(count(markup, '+'), 1, 'a Windows binding must show exactly one separator')
     assert.equal(count(markup, 'dshKbd_separator'), 1, 'the plus must be styled as a separator')
   })
@@ -155,8 +174,7 @@ describe('settings page rendering', () => {
   it('renders a macOS label list verbatim, with no invented separator', () => {
     // macOS and Linux deliberately return the bare labels and let the CSS gap
     // space them; adding a plus here would misstate the binding.
-    const macRow = { ...OWNED_ROW, keys: ['⌃', 'Q'] }
-    const markup = render(serviceFor({ catalog: [macRow] }))
+    const markup = render(serviceFor({ owned: [ownedRow({ keys: ['⌃', 'Q'] })] }))
     assert.equal(count(markup, '+'), 0, 'a macOS binding must not gain a separator')
     assert.match(markup, /⌃/u)
   })
@@ -164,33 +182,38 @@ describe('settings page rendering', () => {
   it('keeps a chord adjacent, matching the service presentation', () => {
     // A two-key chord is one keystroke sequence, not a combination, so the
     // service leaves its labels adjacent on every platform.
-    const chord = { ...OWNED_ROW, keys: ['Ctrl', 'K', 'C'] }
-    const markup = render(serviceFor({ catalog: [chord] }))
+    const markup = render(serviceFor({ owned: [ownedRow({ keys: ['Ctrl', 'K', 'C'] })] }))
     assert.equal(count(markup, '+'), 0, 'a chord must not be drawn as a combination')
   })
 
   it('shows a single keycap for a bare single-key binding', () => {
-    const bare = { ...OWNED_ROW, keys: ['F5'] }
-    const markup = render(serviceFor({ catalog: [bare] }))
+    const markup = render(serviceFor({ owned: [ownedRow({ keys: ['F5'] })] }))
     assert.equal(count(markup, '+'), 0, 'one key needs no separator')
     assert.match(markup, /class="dshKbd_key"/u, 'a single key still renders a keycap')
   })
 
   it('renders an unbound command as the "no shortcut" placeholder', () => {
-    const markup = render(
-      serviceFor({ catalog: [{ ...OWNED_ROW, binding: null, keys: [] }] })
-    )
+    const markup = render(serviceFor({ owned: [ownedRow({ binding: null, keys: [], source: 'unbound' })] }))
     assert.match(markup, /t:row\.unbound/u)
   })
 
   it('marks a reserved binding rather than hiding it', () => {
-    const markup = render(serviceFor({ catalog: [{ ...OWNED_ROW, issue: 'reserved' }] }))
+    const markup = render(serviceFor({ owned: [ownedRow({ issue: 'reserved' })] }))
     assert.match(markup, /t:row\.reserved/u)
   })
 
+  it('says a self-delivered binding is not in the application reference', () => {
+    // A user who looks for the binding in DSH's own shortcut reference would
+    // not find it, so the row has to say why.
+    const markup = render(serviceFor({ owned: [ownedRow({ source: 'plugin' })], selfDelivery: true }))
+    assert.match(markup, /t:row\.selfDelivered/u)
+  })
+
   it('reports a conflict with the command that holds the combination', () => {
-    const service = serviceFor({ catalog: [{ ...OWNED_ROW, conflicts: ['session.new'] }] })
-    service.describeBinding = () => ({ keys: [], conflicts: ['session.new'] })
+    const service = serviceFor({
+      owned: [ownedRow({ conflicts: ['session.new'] })],
+      describeBinding: () => ({ keys: [], conflicts: ['session.new'] })
+    })
     const markup = render(service)
     assert.match(markup, /t:row\.conflict/u)
     assert.match(markup, /session\.new/u, 'the conflicting command must be named')
@@ -200,16 +223,18 @@ describe('settings page rendering', () => {
     // `describeBinding` answers for an arbitrary candidate binding, so it lists
     // the row itself: a binding trivially overlaps its own. The page must drop
     // its own id, or every row accuses itself — the reported bug.
-    const service = serviceFor({ catalog: [OWNED_ROW] })
-    service.describeBinding = () => ({ keys: [], conflicts: [OWNED_ROW.id] })
+    const service = serviceFor({
+      describeBinding: () => ({ keys: [], conflicts: ['keyboard-shortcut.effort-up'] })
+    })
     const markup = render(service)
     assert.doesNotMatch(markup, /t:row\.conflict/u, 'a row must not conflict with itself')
     assert.doesNotMatch(markup, /keyboard-shortcut\.effort-up/u, 'the row id must not leak as a conflict')
   })
 
   it('drops only its own id and keeps the other conflicting commands', () => {
-    const service = serviceFor({ catalog: [OWNED_ROW] })
-    service.describeBinding = () => ({ keys: [], conflicts: [OWNED_ROW.id, 'session.new'] })
+    const service = serviceFor({
+      describeBinding: () => ({ keys: [], conflicts: ['keyboard-shortcut.effort-up', 'session.new'] })
+    })
     const markup = render(service)
     assert.match(markup, /t:row\.conflict/u, 'a real conflict must still be reported')
     assert.match(markup, /session\.new/u, 'the other command must be named')
@@ -217,7 +242,7 @@ describe('settings page rendering', () => {
   })
 
   it('lists the page keys as read-only rows', () => {
-    const markup = render(serviceFor({ catalog: [FOREIGN_ROW] }))
+    const markup = render(serviceFor({ owned: [], foreign: [FOREIGN_ROW] }))
     assert.match(markup, /t:section\.fixed\.title/u)
     assert.match(markup, /Go to the previous input/u)
     assert.match(markup, /Go to the next input/u)
@@ -229,37 +254,68 @@ describe('settings page rendering', () => {
   })
 
   it('renders an empty state when no fixed keys are published', () => {
-    const markup = render(serviceFor({ catalog: [FOREIGN_ROW], fixed: [] }))
+    const markup = render(serviceFor({ owned: [], foreign: [FOREIGN_ROW], fixed: [] }))
     assert.match(markup, /t:row\.unbound/u)
   })
 
-  it('renders an empty state when the catalog is empty', () => {
-    const markup = render(serviceFor({ catalog: [] }))
+  it('renders an empty state when no command is published', () => {
+    const markup = render(serviceFor({ owned: [], foreign: [] }))
     assert.match(markup, /t:row\.unbound/u)
   })
 
   it('renders the preference switch in its off state', () => {
-    const markup = render(serviceFor({ catalog: [] }))
+    const markup = render(serviceFor({ owned: [] }))
     assert.match(markup, /t:input\.optimize\.label/u)
     assert.match(markup, /role="switch"/u)
     assert.match(markup, /aria-checked="false"/u)
   })
 
   it('renders the preference switch as checked when enabled', () => {
-    const markup = render(serviceFor({ catalog: [], prefs: { optimizeComposerKeys: true } }))
+    const markup = render(serviceFor({ owned: [], prefs: { optimizeComposerKeys: true } }))
     assert.match(markup, /aria-checked="true"/u)
   })
 
   it('routes every owned command through the editable row', () => {
-    const second = { ...OWNED_ROW, id: 'keyboard-shortcut.effort-down', label: () => 'Decrease reasoning effort' }
-    const markup = render(
-      serviceFor({
-        catalog: [OWNED_ROW, second, FOREIGN_ROW],
-        owned: ['keyboard-shortcut.effort-up', 'keyboard-shortcut.effort-down']
-      })
-    )
+    const second = ownedRow({ id: 'keyboard-shortcut.effort-down', label: () => 'Decrease reasoning effort' })
+    const markup = render(serviceFor({ owned: [ownedRow(), second], foreign: [FOREIGN_ROW] }))
     assert.match(markup, /Increase reasoning effort/u)
     assert.match(markup, /Decrease reasoning effort/u)
     assert.equal(count(markup, 't:row.change'), 2, 'both owned rows must be editable')
+  })
+
+  it('explains the misclassified window once, not per row', () => {
+    const markup = render(serviceFor({ selfDelivery: true }))
+    assert.equal(count(markup, 't:page.selfDelivery'), 1)
+  })
+})
+
+describe('describeFailure', () => {
+  const t = (key, params) => (params === undefined ? `t:${key}` : `t:${key}(${JSON.stringify(params)})`)
+
+  it('says nothing was wrong with a save that succeeded', () => {
+    assert.equal(describeFailure({ status: 'saved' }, t), 't:status.failed')
+  })
+
+  it('names the commands holding a conflicting combination', () => {
+    // The generic sentence is what made a refused combination look like a
+    // broken button; a conflict has to name its owner.
+    assert.equal(
+      describeFailure({ status: 'conflict', conflicts: ['session.new'] }, t),
+      't:row.conflict({"ids":"session.new"})'
+    )
+  })
+
+  it('distinguishes a stale revision from a refused combination', () => {
+    assert.equal(describeFailure({ status: 'stale' }, t), 't:status.stale')
+    assert.equal(describeFailure({ status: 'write-failed' }, t), 't:status.writeFailed')
+    assert.equal(describeFailure({ status: 'not-ready' }, t), 't:status.notReady')
+    assert.equal(describeFailure({ status: 'unreadable' }, t), 't:status.unreadable')
+  })
+
+  it('maps a refusal reason to the reason, not to the generic sentence', () => {
+    assert.equal(describeFailure({ status: 'refused', issue: 'reserved' }, t), 't:row.reserved')
+    assert.equal(describeFailure({ status: 'refused', issue: 'modifier-required' }, t), 't:row.needsModifier')
+    assert.equal(describeFailure({ status: 'refused', issue: 'unsupported-key' }, t), 't:row.unsupportedKey')
+    assert.equal(describeFailure({ status: 'refused', issue: 'unsupported-browser' }, t), 't:row.unsupported')
   })
 })

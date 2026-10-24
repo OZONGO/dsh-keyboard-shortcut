@@ -125,6 +125,39 @@ const MODIFIER_CODES = new Set([
 ])
 
 /**
+ * Explain a refused save in the user's own terms.
+ *
+ * Every rejection used to render one sentence — "the application did not accept
+ * the change" — which is indistinguishable from a broken button. The registry
+ * classifies its refusals precisely, so the page reports the classification.
+ *
+ * @param outcome - The value `saveBinding` returned.
+ * @param t - Locale reader.
+ * @returns The sentence to show under the row.
+ */
+function describeFailure(outcome, t) {
+  const status = outcome?.status
+  if (status === 'conflict') {
+    const ids = Array.isArray(outcome.conflicts) ? outcome.conflicts : []
+    return ids.length > 0 ? t('row.conflict', { ids: ids.join(', ') }) : t('status.failed')
+  }
+  if (status === 'unreadable') return t('status.unreadable')
+  if (status === 'stale') return t('status.stale')
+  if (status === 'write-failed') return t('status.writeFailed')
+  if (status === 'not-ready') return t('status.notReady')
+  if (status === 'not-owned') return t('status.failed')
+  if (status === 'refused') {
+    const issue = outcome.issue
+    if (issue === 'reserved') return t('row.reserved')
+    if (issue === 'modifier-required') return t('row.needsModifier')
+    if (issue === 'unsupported-key') return t('row.unsupportedKey')
+    if (issue === 'unsupported-browser') return t('row.unsupported')
+    return t('status.failed')
+  }
+  return t('status.failed')
+}
+
+/**
  * Render keycap labels for a binding.
  *
  * The keys are rendered exactly as the shortcut service presents them. That
@@ -188,11 +221,18 @@ function PreferenceRow(props) {
 /**
  * Build the keydown handler used while a row is recording.
  *
+ * The modifiers are recorded literally — `control`, `alt`, `shift`, `meta` —
+ * rather than collapsed into `primary`. `primary` expands to <kbd>Cmd</kbd> on
+ * macOS, so a recorded <kbd>Ctrl</kbd>+<kbd>Q</kbd> would be stored as
+ * <kbd>Cmd</kbd>+<kbd>Q</kbd>: the system quit shortcut. The plugin's own
+ * defaults are written literally for the same reason, and the two must agree or
+ * a recorded binding would not match the one it replaces.
+ *
  * @param props - Recorder state and callbacks.
  * @returns The handler.
  */
 function makeRecorder(props) {
-  const { onCommit, onCancel } = props
+  const { onCommit, onCancel, t } = props
   return (event) => {
     if (event.key === 'Escape') {
       event.preventDefault()
@@ -206,14 +246,15 @@ function makeRecorder(props) {
     event.stopPropagation()
 
     const modifiers = []
-    if (event.ctrlKey || event.metaKey) modifiers.push('primary')
+    if (event.ctrlKey) modifiers.push('control')
     if (event.altKey) modifiers.push('alt')
     if (event.shiftKey) modifiers.push('shift')
+    if (event.metaKey) modifiers.push('meta')
 
     // A combination needs at least one modifier; a bare key would collide with
     // ordinary typing in the composer.
     if (modifiers.length === 0) {
-      onCommit(undefined, 'A shortcut needs at least one modifier key.')
+      onCommit(undefined, t('row.needsModifier'))
       return
     }
     onCommit({ code: event.code, modifiers })
@@ -239,7 +280,14 @@ function EditableRow(props) {
         return
       }
       const outcome = await save(row.id, binding)
-      setFailure(outcome === 'saved' ? undefined : t('status.failed'))
+      if (outcome.status === 'saved') {
+        setFailure(undefined)
+        return
+      }
+      // Say *why*. The previous revision rendered one generic sentence for
+      // every rejection, which is what made a misclassified window look like a
+      // broken button instead of a refused combination.
+      setFailure(describeFailure(outcome, t))
     },
     [row.id, save, setRecordingId, t]
   )
@@ -251,12 +299,12 @@ function EditableRow(props) {
 
   useEffect(() => {
     if (!active) return undefined
-    const handler = makeRecorder({ onCommit: commit, onCancel: cancel })
+    const handler = makeRecorder({ onCommit: commit, onCancel: cancel, t })
     window.addEventListener('keydown', handler, true)
     return () => {
       window.removeEventListener('keydown', handler, true)
     }
-  }, [active, commit, cancel])
+  }, [active, commit, cancel, t])
 
   // `describeBinding` answers for an arbitrary candidate binding, so it lists
   // every command that holds the combination — including this row, which
@@ -270,7 +318,15 @@ function EditableRow(props) {
   }, [row.binding, row.id, describeBinding])
 
   const issue = row.issue ?? undefined
-  const hint = failure ?? (issue === 'reserved' ? t('row.reserved') : issue === 'unsupported-browser' ? t('row.unsupported') : undefined)
+  const hint =
+    failure ??
+    (issue === 'reserved'
+      ? t('row.reserved')
+      : issue === 'unsupported-browser'
+        ? t('row.unsupported')
+        : issue === 'modifier-required'
+          ? t('row.needsModifier')
+          : undefined)
 
   return h(
     'div',
@@ -282,7 +338,11 @@ function EditableRow(props) {
       hint === undefined ? null : h('p', { className: CSS.rowHint }, hint),
       conflict !== undefined && conflict.length > 0
         ? h('p', { className: CSS.rowHint }, t('row.conflict', { ids: conflict.join(', ') }))
-        : null
+        : null,
+      // A binding the plugin delivers itself is worth saying out loud: it is
+      // absent from the application's own shortcut reference, so a user who
+      // looks there would otherwise think the binding was lost.
+      row.source === 'plugin' ? h('p', { className: CSS.rowHint }, t('row.selfDelivered')) : null
     ),
     h(
       'div',
@@ -306,7 +366,9 @@ function EditableRow(props) {
             type: 'button',
             className: `${CSS.button} ${CSS.buttonQuiet}`,
             onClick: () => {
-              void save(row.id, 'reset')
+              void save(row.id, 'reset').then((outcome) => {
+                if (outcome.status !== 'saved') setFailure(describeFailure(outcome, t))
+              })
             }
           }, t('row.restore'))
         : null
@@ -369,43 +431,48 @@ export function createSettingsPage(service) {
       }
     }, [recordingId])
 
-    const rows = useMemo(() => (Array.isArray(catalog) ? catalog : []), [catalog])
+    // `catalog` and `prefs` are the subscription identities, not inputs: the
+    // effective rows are derived from both, so re-deriving when either changes
+    // is the whole point. Listing them as dependencies is what makes the table
+    // follow a save.
+    const rows = useMemo(() => {
+      void catalog
+      void prefs
+      return typeof service.ownedRows === 'function' ? service.ownedRows() : []
+    }, [catalog, prefs, service])
+
+    const others = useMemo(() => {
+      void catalog
+      void prefs
+      return typeof service.foreignRows === 'function' ? service.foreignRows() : []
+    }, [catalog, prefs, service])
+
     const fixed = useMemo(
       () => (typeof service.fixedKeys === 'function' ? service.fixedKeys() : []),
       [service, t]
     )
-    const mine = useMemo(
-      () => rows.filter((row) => service.ownedCommandIds.has(row.id)).sort((l, r) => l.id.localeCompare(r.id)),
-      [rows]
-    )
-    const others = useMemo(
-      () => rows.filter((row) => !service.ownedCommandIds.has(row.id)).sort((l, r) => l.id.localeCompare(r.id)),
-      [rows]
-    )
 
-    const save = useCallback(
-      async (id, binding) => {
-        setStatus('saving')
-        const outcome = await service.saveBinding(id, binding)
-        setStatus(outcome === 'saved' ? 'saved' : 'failed')
-        return outcome
-      },
-      []
-    )
+    const save = useCallback(async (id, binding) => {
+      setStatus('saving')
+      const outcome = await service.saveBinding(id, binding)
+      setStatus(outcome.status === 'saved' ? 'saved' : 'failed')
+      return outcome
+    }, [])
 
     return h(
       'div',
       { className: CSS.root },
       h('p', { className: CSS.intro }, t('page.description')),
+      service.selfDelivery === true ? h('p', { className: CSS.intro }, t('page.selfDelivery')) : null,
 
       h(
         'section',
         { className: CSS.section },
         h('h3', { className: CSS.sectionTitle }, t('section.plugin.title')),
         h('p', { className: CSS.sectionText }, t('section.plugin.description')),
-        mine.length === 0
+        rows.length === 0
           ? h('p', { className: CSS.empty }, t('row.unbound'))
-          : mine.map((row) =>
+          : rows.map((row) =>
               h(EditableRow, {
                 key: row.id,
                 row,
@@ -464,4 +531,4 @@ export function createSettingsPage(service) {
   }
 }
 
-export { CSS, STYLESHEET, injectStyles, keycaps }
+export { CSS, STYLESHEET, injectStyles, keycaps, describeFailure }

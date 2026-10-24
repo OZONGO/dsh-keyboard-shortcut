@@ -21,6 +21,8 @@ export const en = {
   'page.title': 'Keyboard shortcuts',
   'page.description':
     'Review the bindings this plugin adds, change them, and choose how the composer reacts to Enter.',
+  'page.selfDelivery':
+    'This window is a desktop application that the shortcut service treats as a web page, so a few combinations cannot be stored in its shortcut file. Those bindings are kept here and delivered by the plugin instead; they do not appear in the application shortcut reference.',
 
   // Sections.
   'section.plugin.title': 'Plugin shortcuts',
@@ -45,8 +47,11 @@ export const en = {
   'row.conflict': 'Conflicts with {ids}',
   'row.reserved': 'Reserved by the system',
   'row.unsupported': 'Not available here',
+  'row.unsupportedKey': 'That key cannot be assigned',
+  'row.needsModifier': 'A shortcut needs at least one modifier key',
   'row.edit': 'Change binding for {label}',
   'row.fixedHint': 'Handled directly by this plugin and cannot be rebound.',
+  'row.selfDelivered': 'Delivered by this plugin, so the application shortcut reference does not list it.',
   'section.fixed.title': 'Input navigation',
   'section.fixed.description':
     'Keys this plugin reads straight from the input stream. They are not part of the shortcut registry, so they stay fixed.',
@@ -65,6 +70,9 @@ export const en = {
   'status.saving': 'Saving…',
   'status.saved': 'Saved',
   'status.failed': 'The application did not accept the change.',
+  'status.stale': 'Another change was saved first, so this one was not applied. Try again.',
+  'status.writeFailed': 'The shortcut file could not be written. Check that it is not read-only.',
+  'status.notReady': 'The shortcut service is still loading. Try again in a moment.',
   'status.unreadable':
     'Key bindings could not be read, so editing is disabled. Repair the stored file and reopen the application.',
 
@@ -100,6 +108,8 @@ export const zh = {
   'nav.title': '快捷键',
   'page.title': '快捷键',
   'page.description': '查看和修改本插件提供的快捷键，并选择输入框的 Enter 行为。',
+  'page.selfDelivery':
+    '当前窗口是桌面应用，但快捷键服务把它当成了网页，因此有几个组合无法写进应用的快捷键文件。这些按键由本插件自己保存并触发，不会出现在应用的快捷键参考里。',
 
   'section.plugin.title': '插件快捷键',
   'section.plugin.description': '本插件提供的按键。点击某一行即可录制新的组合键。',
@@ -120,8 +130,11 @@ export const zh = {
   'row.conflict': '与 {ids} 冲突',
   'row.reserved': '系统保留',
   'row.unsupported': '当前环境不可用',
+  'row.unsupportedKey': '该按键无法被指定',
+  'row.needsModifier': '快捷键至少需要一个修饰键',
   'row.edit': '修改「{label}」的按键',
   'row.fixedHint': '由本插件直接处理，无法改键。',
+  'row.selfDelivered': '由本插件自己触发，因此应用的快捷键参考里不会列出它。',
   'section.fixed.title': '输入跳转',
   'section.fixed.description': '本插件直接从输入流读取的按键。它们不属于快捷键注册表，因此固定不变。',
 
@@ -136,6 +149,9 @@ export const zh = {
   'status.saving': '保存中…',
   'status.saved': '已保存',
   'status.failed': '应用没有接受这次修改。',
+  'status.stale': '另一处修改先保存了，这次没有生效，请重试。',
+  'status.writeFailed': '无法写入快捷键文件，请确认它不是只读的。',
+  'status.notReady': '快捷键服务还在加载，请稍后再试。',
   'status.unreadable': '无法读取按键配置，编辑已禁用。请修复配置文件后重新打开应用。',
 
   'command.openSettings': '打开快捷键设置',
