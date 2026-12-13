@@ -19,6 +19,9 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, it } from 'node:test'
 
+import * as React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 /** Patterned codes the real registry accepts. */
@@ -109,6 +112,20 @@ function loadClient(require) {
 }
 
 /**
+ * The bundle's module requests.
+ *
+ * `react` is the only one: the kernel's module table provides it, and anything
+ * else would be a packaging mistake rather than a deployment fact.
+ *
+ * @param spec - Module specifier.
+ * @returns The module.
+ */
+function clientRequire(spec) {
+  if (spec === 'react') return React
+  throw new Error(`unexpected external: ${spec}`)
+}
+
+/**
  * Build a minimal Cordis-like context.
  *
  * @param provided - Service names that resolve. Anything else resolves to
@@ -143,8 +160,8 @@ function fakeContext(provided) {
       slots.push({ key, disposer })
       return () => disposer?.()
     },
-    register(options) {
-      slots.push({ key: options.name, options })
+    register(options, component) {
+      slots.push({ key: options.name, options, component })
       return () => {}
     },
     entries: () => []
@@ -182,79 +199,52 @@ function fakeContext(provided) {
 /**
  * Activate the plugin the way the client kernel does.
  *
- * `readShell` reads `window` at activation, so the Desktop marker has to be in
- * place before `apply` runs and gone afterwards — otherwise one case would
- * classify the next one.
- *
- * @param options - `desktop` installs the `window.dshDesktop` marker the
- * packaged Desktop shell publishes; `catalog` replaces the shortcut catalog the
- * fake service reports.
+ * @param options - `catalog` replaces the shortcut catalog the fake service
+ * reports.
  * @returns The recorded context and a `press` helper that feeds one raw input to
  * every installed observer.
  */
 function activate(options = {}) {
-  const previous = globalThis.window
-  if (options.desktop === true) {
-    // The marker is what `readShell` looks for; the listener methods are what
-    // the preference store's cross-tab hook needs, and a real window has both.
-    globalThis.window = {
-      dshDesktop: { protocolVersion: 1 },
-      addEventListener() {},
-      removeEventListener() {}
-    }
+  const exports = loadClient(clientRequire)
+  const recorded = fakeContext({ locale: localeService() })
+  if (options.catalog !== undefined) {
+    recorded.context.shortcuts.catalog = { getSnapshot: () => options.catalog, subscribe: () => () => {} }
   }
-  try {
-    const exports = loadClient((spec) => {
-      if (spec === 'react') return {}
-      throw new Error(`unexpected external: ${spec}`)
-    })
-    const recorded = fakeContext({ locale: localeService() })
-    if (options.catalog !== undefined) {
-      recorded.context.shortcuts.catalog = { getSnapshot: () => options.catalog, subscribe: () => () => {} }
-    }
-    exports.apply(recorded.context)
+  exports.apply(recorded.context)
 
-    /**
-     * Feed one raw input to every observer, the way the keyboard layer does.
-     *
-     * The observers are independent listeners rather than a single one, and
-     * their install order is an implementation detail, so the tests drive all of
-     * them instead of indexing into the list.
-     *
-     * @param gesture - Gesture fields to override.
-     * @param context - Input context fields to override.
-     * @returns The consumed flags, one per observer.
-     */
-    const press = (gesture, context = {}) => {
-      const results = []
-      for (const observer of recorded.observers) {
-        let consumed = false
-        observer({
-          type: 'keydown',
-          gesture: {
-            composing: false,
-            defaultPrevented: false,
-            alt: false,
-            control: false,
-            meta: false,
-            shift: false,
-            ...gesture
-          },
-          context: { modal: null, region: 'page', ...context },
-          consume: () => {
-            consumed = true
-          }
-        })
-        results.push(consumed)
-      }
-      return results
+  /**
+   * Feed one raw input to every observer, the way the keyboard layer does.
+   *
+   * @param gesture - Gesture fields to override.
+   * @param context - Input context fields to override.
+   * @returns The consumed flags, one per observer.
+   */
+  const press = (gesture, context = {}) => {
+    const results = []
+    for (const observer of recorded.observers) {
+      let consumed = false
+      observer({
+        type: 'keydown',
+        gesture: {
+          composing: false,
+          defaultPrevented: false,
+          alt: false,
+          control: false,
+          meta: false,
+          shift: false,
+          ...gesture
+        },
+        context: { modal: null, region: 'page', ...context },
+        consume: () => {
+          consumed = true
+        }
+      })
+      results.push(consumed)
     }
-
-    return { ...recorded, press }
-  } finally {
-    if (previous === undefined) delete globalThis.window
-    else globalThis.window = previous
+    return results
   }
+
+  return { ...recorded, press }
 }
 
 /**
@@ -271,10 +261,7 @@ function localeService() {
 
 describe('client half activation', () => {
   it('exports apply and an inject list', () => {
-    const exports = loadClient((spec) => {
-      if (spec === 'react') return {}
-      throw new Error(`unexpected external: ${spec}`)
-    })
+    const exports = loadClient(clientRequire)
     assert.equal(typeof exports.apply, 'function')
     assert.equal(Array.isArray(exports.inject), true)
     assert.deepEqual(exports.inject, ['slots', 'locale', 'shortcuts'])
@@ -286,10 +273,7 @@ describe('client half activation', () => {
     const provided = { locale: localeService() }
     const { context, effects, messages } = fakeContext(provided)
 
-    const exports = loadClient((spec) => {
-      if (spec === 'react') return {}
-      throw new Error(`unexpected external: ${spec}`)
-    })
+    const exports = loadClient(clientRequire)
     exports.apply(context)
 
     assert.ok(effects.length > 0, 'activation must register effects')
@@ -304,15 +288,13 @@ describe('client half activation', () => {
     const provided = { locale: localeService() }
     const { context, slots, commands } = fakeContext(provided)
 
-    const exports = loadClient((spec) => {
-      if (spec === 'react') return {}
-      throw new Error(`unexpected external: ${spec}`)
-    })
+    const exports = loadClient(clientRequire)
     exports.apply(context)
 
     const slotKeys = slots.map((entry) => entry.key)
     assert.ok(slotKeys.includes('settings.section'), 'the settings section must be registered')
     assert.ok(slotKeys.includes('shell.overlay'), 'the notice overlay must be registered')
+    assert.ok(slotKeys.includes('settings.section.icon'), 'the navigation glyph must be registered')
 
     const ids = commands.map((command) => command.id)
     for (const id of [
@@ -345,10 +327,7 @@ describe('client half activation', () => {
     const provided = { locale: localeService() }
     const { context, commands } = fakeContext(provided)
 
-    const exports = loadClient((spec) => {
-      if (spec === 'react') return {}
-      throw new Error(`unexpected external: ${spec}`)
-    })
+    const exports = loadClient(clientRequire)
     exports.apply(context)
 
     // The transcription has to have teeth, or the loop below proves nothing:
@@ -373,61 +352,32 @@ describe('client half activation', () => {
   it('subscribes to raw fixed input so the page keys still work', () => {
     const { observers, press } = activate()
 
-    // Two observers are installed and they answer different questions: one
-    // navigates on a bare page key, one delivers combinations the registry
-    // cannot hold. Losing the first would silently disable Page Up/Down with no
-    // registration to blame, so it is asserted by behaviour rather than count.
-    assert.equal(observers.length, 2, 'both raw-input observers must be installed')
-
-    // A bare Page Down is navigation; the same key with a modifier is not.
-    assert.deepEqual(press({ code: 'KeyA' }), [false, false], 'an unrelated key must be ignored')
-    assert.deepEqual(press({ code: 'PageDown', control: true }), [false, false], 'a modified page key belongs to someone else')
+    // The page keys are the plugin's only raw-input listener: their codes are
+    // outside the registry's whitelist, so they can never be a registration.
+    // Losing this listener would silently disable Page Up/Down with nothing to
+    // blame, so it is asserted by count and by behaviour.
+    assert.equal(observers.length, 1, 'exactly one raw-input listener must be installed')
+    assert.deepEqual(press({ code: 'KeyA' }), [false], 'an unrelated key must be ignored')
+    assert.deepEqual(press({ code: 'PageDown', control: true }), [false], 'a modified page key belongs to someone else')
+    assert.deepEqual(press({ code: 'PageDown' }), [false], 'without a document there is nothing to navigate')
   })
 
-  it('self-delivers the combinations the registry refuses in a desktop window', () => {
-    // This is the reported bug: in the DSH Desktop shell the shortcut service
-    // classifies the window as `web:<os>`, so its `desktop:*` defaults never
-    // resolve and the shortcuts ship unbound. The plugin has to deliver them
-    // itself.
-    //
-    // Ctrl+1 is used rather than Ctrl+Q because the permission-cycle default
-    // deliberately omits `desktop:linux` — Ctrl+Q is reserved there — and this
-    // suite runs on whatever device Node reports.
-    const { press } = activate({ desktop: true })
+  it('registers the navigation glyph through the supported icon slot', () => {
+    // The glyph used to be patched into the settings navigation's DOM, because
+    // DSH had no icon field on a section registration. 0.3.0 declares
+    // `settings.section.icon`, so the row is rendered from a component and the
+    // DOM patch — and every selector it depended on — is gone.
+    const { slots } = activate()
+    const icon = slots.find((entry) => entry.key === 'settings.section.icon')
+    assert.notEqual(icon, undefined, 'the navigation glyph must be registered')
+    assert.equal(icon.options.id, 'keyboard-shortcut')
+    assert.equal(typeof icon.component, 'function')
 
-    assert.ok(press({ code: 'Digit1', control: true }).includes(true), 'the refused default must still be delivered')
-
-    // The same stroke without its modifier is ordinary typing, not a shortcut.
-    assert.deepEqual(press({ code: 'Digit1' }), [false, false], 'a bare key must not be taken')
-
-    // A reserved combination is never hijacked, even in a desktop window:
-    // Ctrl+C belongs to copy, not to this plugin.
-    assert.deepEqual(press({ code: 'KeyC', control: true }), [false, false], 'a reserved combination must be left alone')
-  })
-
-  it('does not self-deliver in a window the registry classifies correctly', () => {
-    // A genuine Desktop service already delivers these bindings. Delivering
-    // them here as well would run each action twice.
-    const { press } = activate()
-    assert.deepEqual(press({ code: 'Digit1', control: true }), [false, false], 'a browser window must leave the combination alone')
-  })
-
-  it('leaves a combination the registry already holds to the registry', () => {
-    // The two paths must be exclusive, or one press runs the action twice.
-    const { press } = activate({
-      desktop: true,
-      catalog: [
-        {
-          id: 'keyboard-shortcut.effort-down',
-          binding: { code: 'Digit1', modifiers: ['control'] },
-          keys: ['Control', '+', '1'],
-          modified: false,
-          issue: null,
-          conflicts: []
-        }
-      ]
-    })
-    assert.deepEqual(press({ code: 'Digit1', control: true }), [false, false], 'a registry-bound command must not also be self-delivered')
+    const markup = renderToStaticMarkup(React.createElement(icon.component, { size: 16, active: false }))
+    assert.match(markup, /^<svg/u, 'the slot renders an element, not markup text')
+    assert.match(markup, /viewBox="0 0 16 16"/u)
+    assert.match(markup, /stroke="currentColor"/u)
+    assert.match(markup, /width="16"/u)
   })
 
   it('survives a shortcut registration that conflicts with another plugin', () => {
@@ -442,10 +392,7 @@ describe('client half activation', () => {
       return original(command)
     }
 
-    const exports = loadClient((spec) => {
-      if (spec === 'react') return {}
-      throw new Error(`unexpected external: ${spec}`)
-    })
+    const exports = loadClient(clientRequire)
     exports.apply(context)
 
     assert.ok(

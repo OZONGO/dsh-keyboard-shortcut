@@ -37,11 +37,15 @@
  * dark, and every skin.
  */
 
-import { createElement as h, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { findSectionEntry, labelText, sectionIndex } from './slots.js'
+import { createElement as h, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { labelText } from './slots.js'
+import { retainStylesheet } from './styles.js'
 
 /** Plugin id, used as the style tag identity. */
 const STYLE_TAG = 'dsh-keyboard-shortcut/settings-page.css'
+
+/** Source path recorded on the style element, following DSH's own convention. */
+const STYLE_PATH = 'src/client/settings-page.js'
 
 /** Class names, hashed the way DSH's CSS Modules are. */
 const CSS = {
@@ -98,18 +102,13 @@ const STYLESHEET = `
 `
 
 /**
- * Inject the page stylesheet once per document.
+ * Install the page stylesheet for as long as a page is mounted.
  *
  * @param doc - Owning document.
- * @returns Nothing.
+ * @returns The disposer that removes the element again.
  */
 function injectStyles(doc) {
-  if (doc.querySelector(`style[data-plugin-css="${STYLE_TAG}"]`) !== null) return
-  const tag = doc.createElement('style')
-  tag.dataset.plugin = 'dsh-keyboard-shortcut'
-  tag.dataset.pluginCss = STYLE_TAG
-  tag.textContent = STYLESHEET
-  doc.head.appendChild(tag)
+  return retainStylesheet(doc, STYLE_TAG, STYLESHEET, STYLE_PATH)
 }
 
 /** Modifier key codes that never complete a combination on their own. */
@@ -338,11 +337,7 @@ function EditableRow(props) {
       hint === undefined ? null : h('p', { className: CSS.rowHint }, hint),
       conflict !== undefined && conflict.length > 0
         ? h('p', { className: CSS.rowHint }, t('row.conflict', { ids: conflict.join(', ') }))
-        : null,
-      // A binding the plugin delivers itself is worth saying out loud: it is
-      // absent from the application's own shortcut reference, so a user who
-      // looks there would otherwise think the binding was lost.
-      row.source === 'plugin' ? h('p', { className: CSS.rowHint }, t('row.selfDelivered')) : null
+        : null
     ),
     h(
       'div',
@@ -419,7 +414,8 @@ export function createSettingsPage(service) {
     const prefs = useSyncExternalStore(service.subscribePrefs, service.getPrefs, service.getPrefs)
 
     useEffect(() => {
-      if (typeof document !== 'undefined') injectStyles(document)
+      if (typeof document === 'undefined') return undefined
+      return injectStyles(document)
     }, [])
 
     // Hold the recorder suspension for exactly as long as a row is recording, so
@@ -463,7 +459,6 @@ export function createSettingsPage(service) {
       'div',
       { className: CSS.root },
       h('p', { className: CSS.intro }, t('page.description')),
-      service.selfDelivery === true ? h('p', { className: CSS.intro }, t('page.selfDelivery')) : null,
 
       h(
         'section',

@@ -72,15 +72,9 @@ bindings they sit beside are already device-local (`localStorage` on Web,
 place means one device's choice cannot rewrite another's, and it keeps the Host
 half a true no-op.
 
-The same document also carries the self-delivered bindings (integration 10). That
-is not a coincidence: those bindings exist because the *application's* binding
-store refuses them in this window, so the plugin's own store is the only place
-left, and putting them beside the switches keeps one device's overrides together.
+The cost is explicit: a profile reset that clears site data resets the switches.
 
-The cost is explicit: a profile reset that clears site data resets the switches
-and those bindings.
-
-## The ten integrations
+## The nine integrations
 
 Each integration reads an interface owned by another package. Those interfaces
 are catalogued here with the reason each is used and what happens when it is
@@ -117,65 +111,35 @@ editor does; without that filter every row accuses itself.
 **Absent interface.** `ctx.slots` is injected, so the page cannot be missing
 while the plugin is mounted.
 
-### 2. The navigation glyph — a DOM patch
+### 2. The navigation glyph — `settings.section.icon`
 
-**The gap.** DSH chooses Settings navigation icons with a hardcoded switch on the
-section id:
+**Interface used.** `ctx.slots.inject('settings.section.icon', …)` with a
+registration whose `id` is the section id, and a component that returns the
+glyph. The shell renders it inside the navigation row's own icon container and
+passes `{ size, active }`; the shell's hardcoded `navIcon(id)` switch remains the
+`fallback` for any section that registers nothing.
 
-```js
-function navIcon(id) {
-  if (id === 'account') return <IconUserOutlineMedium … />
-  if (id === 'models') return <IconDataOutlineMedium … />
-  if (id === 'agent-presets') return <IconAgentPresetOutlineMedium … />
-  if (id === 'plugins') return <IconPersonalizationOutlineMedium … />
-  if (id === 'archived-sessions') return <IconArchiveOutlineMedium … />
-  return <IconSettingsOutlineMedium … />   // the gear
-}
-```
-
-The `settings.section` registration contract carries only `id`, `order`, and
-`label`; the ledger projection the shell builds has no icon field; and
-`navIcon` is module-private. A third-party page cannot ask for its own glyph
-through any supported interface, and this plugin's row would otherwise show a
-second gear directly beneath DSH's own General row.
-
-**The workaround.** `src/client/nav-icon.js` finds the row, marks its `<button>`
-with a `data-*` attribute, and paints the glyph from a CSS `::before` mask while
-hiding the gear the shell drew.
-
-**Why the node is marked rather than replaced.** That `<svg>` is a node React
-owns. `replaceWith()` would leave React holding a detached child, and the row's
-unmount would then call `removeChild` on a node that is no longer its child —
-which throws inside React's commit phase and takes the whole Settings panel
-down. The patch never touches structure: it adds an attribute React does not
-diff and paints from a pseudo-element.
-
-**How the row is found.** Primarily by its index in the slot ledger, because the
-shell renders `ctx.slots.entries('settings.section')` sorted by priority then
-`order` and this module reads the same ledger the same way — so no display text
-or locale is involved. The label is used to *confirm* the indexed row, and as a
-fallback if the shell ever adds a navigation child this module does not know
-about. Both keys are re-read on every scan, so a language change is picked up.
+**Why the slot replaced a DOM patch.** Until DSH 0.3.0 the section registration
+carried no icon field, the shell's ledger projection had none, and its `navIcon`
+switch was module-private — so the only way to keep this plugin's row from
+showing a second gear was to patch the rendered DOM: mark the row's `<button>`
+with a `data-*` attribute and paint a CSS `::before` mask over the gear. That
+worked, but it depended on the shell's class-name fragments, its panel attribute,
+and the ledger's sort order, and it had to leave its mark and stylesheet behind
+rather than fight React over a node it owns. The icon slot removes every one of
+those dependencies; the module, its selectors, and its `MutationObserver` are
+gone.
 
 **The glyph.** `src/client/icons.js` draws a keyboard in the product icon
 language: a 16×16 `viewBox`, `fill="none"`, `currentColor` strokes, round joins,
-and the 1.3 "Medium" stroke width. It is authored as SVG source rather than a
-React element because the patch runs outside React and must not hold a reference
-to a React node.
+and the 1.3 "Medium" stroke width, so it sits beside the shipped gear, user,
+data, agent-preset and archive glyphs. It is a plain function component using
+`createElement`, with no React APIs beyond that.
 
-**Data-URI conversion.** Two details are load-bearing. A `data:` URI is parsed as
-a standalone image document, so the source needs an explicit `xmlns` (React's
-DOM output omits it), and `currentColor` — which has no meaning in an isolated
-document — is pinned to opaque black so the mask is solid while the visible
-colour still comes from `background-color: currentColor`.
-
-**Failure behaviour.** No `document`, `body`, or `MutationObserver` → not
-installed, one warning. Glyph renders empty → not installed, one warning. Row
-not found or label disagrees → nothing marked, no throw. Panel opened and closed
-repeatedly → the observer re-marks, idempotently.
-
-A future DSH that accepts an icon in the registration makes this module and its
-call site removable.
+**Absent interface.** The registration is made through `ctx.slots.inject`, which
+waits for the shell to declare the slot. In a composition whose Settings shell
+never mounts, the injection simply never resolves and the rest of the plugin is
+unaffected — there is no row to put a glyph on anyway.
 
 ### 3. Ctrl+/ — the shortcut preference layer
 
@@ -471,78 +435,33 @@ clicking a header that no longer exists, find nothing, and report an empty list.
 The remedy is the same as for the other DOM-layer integrations: call the service
 that replaces the click and delete the query.
 
-### 10. The desktop window the registry calls a browser
+## The Desktop classification this plugin no longer needs
 
-**The gap.** `@deepseek-ai/dsh-client-shortcuts` classifies its window from a
-single marker, `document.documentElement.dataset.platform`:
+Up to DSH 0.2.1, `@deepseek-ai/dsh-client-shortcuts` classified its window from a
+single marker, `document.documentElement.dataset.platform`, and the packaged DSH
+Desktop shell published none: the marker would have activated a native keyboard
+bridge that shell did not provide, and the service constructor throws without
+one. A real desktop application was therefore classified `web:<os>`, which broke
+this plugin twice — its `desktop:*` defaults never resolved, and recording one of
+those combinations was refused as `unsupported-browser` or `reserved`.
 
-```js
-const desktop = document.documentElement.dataset.platform
-return { runtime: desktop === undefined ? 'web' : 'desktop', … }
-```
+The plugin answered that by classifying the window itself and delivering the
+affected combinations from raw keydown events: a fallback binding table, a
+transcribed copy of the registry's reservation rules, a delivery table rebuilt on
+every catalog change, and a settings page that explained which rows were held by
+the plugin instead of the registry.
 
-With the marker the service is a Desktop service: it reads
-`window.dshDesktop.keyboard`, throws `Desktop keyboard bridge unavailable` when
-that is absent, short-circuits `bindingIssue` to "anything goes", and edits are
-validated by nothing but the platform. Without it the service is a Web service:
-defaults must pass `isWebBindingAllowed`, and every `edit` is re-validated with
-`bindingIssue(binding, 'web', platform)` before it is written.
+DSH 0.3.0 marks the document from its preload and provides the native keyboard
+bridge, so the registry classifies the window correctly, resolves the `desktop:*`
+defaults, validates and stores every edit itself, and dispatches the key natively.
+All of that machinery is gone — `shell.js`, `deliver.js`, the fallback table, the
+reservation mirror, and the DOM navigation patch. What remains is one writer and
+one dispatcher, the registry, which is also the state this document's goals
+always preferred.
 
-The packaged DSH Desktop shell is Electron over the Web client and publishes no
-`data-platform` marker — its own stylesheet says so outright, because the marker
-would activate a native keyboard bridge the shell does not provide, and the
-service constructor throws without one. The application is therefore classified
-`web:<os>`. Two defects followed directly:
-
-1. **The shortcuts shipped unbound.** `resolveShortcutDefault` looks up
-   `` `${runtime}:${platform}` ``, so `desktop:windows` never matches a window
-   whose profile is `web:windows`. Every default in this plugin is a desktop one,
-   because that is where they work.
-2. **Recording one reported "The application did not accept the change."**
-   `ShortcutPersistence.edit` re-validates the candidate and returns `conflict`
-   for an `issue`, so `Ctrl+Q`, `Ctrl+1`, `Ctrl+2`, `Alt+A` and `Ctrl+L` are all
-   refused — `unsupported-browser` for most of them, `reserved` for `Ctrl+Q` —
-   and the page collapsed every reason into one sentence.
-
-**What the plugin does.** `shell.js` classifies the window the same way the
-registry does (`runtime`, `platform`, `profile`) *and* answers a second question
-the registry does not ask: is this an application window? It says yes for a
-genuine Desktop marker, for `window.dshDesktop` / `window.dshDesktopSetup`, or
-for an Electron user agent. When the two answers disagree — an application window
-the registry calls a browser — the plugin takes over delivery of exactly the
-combinations that disagreement breaks:
-
-- the command's binding is the registry's when the registry holds one, and the
-  plugin's own (from `bindings.js`) otherwise;
-- a recorded combination the registry accepts is written to the registry, so the
-  application's shortcut reference lists it and other plugins can see it;
-- a combination the registry refuses is stored in this plugin's preference
-  document and delivered through `observeFixedInput` (`deliver.js`), but only
-  after `desktopBindingIssue` proves a desktop window would have accepted it;
-- the two paths are mutually exclusive, so a press can never run an action twice.
-
-**Why `observeFixedInput` rather than a private listener.** That hook is the
-registry's own raw-input path: the keyboard layer forwards every keydown to it
-before dispatch, with composition, dead-key, and modal state already computed, and
-each listener may `consume()` the event. A private `keydown` listener would have
-to reproduce all of that, and would fire on strokes a dialog owns. The plugin
-already used this hook for the page keys, whose codes the registry's whitelist
-rejects outright; the same mechanism carries these.
-
-**What it refuses to take.** A combination a desktop window reserves as well —
-<kbd>Ctrl</kbd>+<kbd>C</kbd>, <kbd>Ctrl</kbd>+<kbd>V</kbd>, <kbd>Ctrl</kbd>+
-<kbd>Z</kbd>, … — is never hijacked, because the refusal there is correct and the
-browser really does need the key. Neither is a stroke inside a terminal, inside a
-modal the command did not opt into, one still composing, or one another handler
-already consumed.
-
-**Failure mode, stated plainly.** This reads a classification decision rather than
-a published contract. If a future DSH starts marking its desktop windows — the
-right fix, and the one to look for — `readShell` reports `runtime: 'desktop'`,
-`selfDelivery` goes false, and the registry takes over every binding with no
-change needed here. If the marker appears but the native bridge does not, the
-service constructor throws before this plugin loads at all, which is DSH's
-problem to fix, not something this module can paper over.
+The one thing the plugin still reads for itself is the device profile
+(`src/client/platform.js`), because it decides how a recorded binding is ordered
+and how keycaps read. It mirrors the registry's own derivation and nothing else.
 
 ## Failure policy
 
@@ -569,12 +488,14 @@ breaks".
 |---|---|
 | `test/prefs.test.mjs` | The preference store under absent, throwing, and unreadable storage |
 | `test/composer-keys.test.mjs` | The gesture table and the property rewrite, including a non-extensible event |
-| `test/nav-icon.test.mjs` | The mask data URI and the slot readers, including the shell's sort order |
+| `test/bindings.test.mjs` | The declared defaults, the device profile, and binding normalization |
 | `test/locales.test.mjs` | Key-set parity and placeholder parity between languages |
-| `test/manifest.test.mjs` | Every packaging fact the client-module kernel validates |
-| `test/activation.test.mjs` | That `apply` survives a context carrying only its declared services |
+| `test/manifest.test.mjs` | Every packaging fact the kernel validates, plus the DSH release range |
+| `test/activation.test.mjs` | That `apply` survives a context carrying only its declared services, and the slot registrations |
 | `test/status-page.test.mjs` | The reuse rule: an open browser tab is revealed, a foreign session's tab is not |
 | `test/todo-toggle.test.mjs` | Panel selection and the empty-list answer |
+| `test/settings-page.test.mjs` | The page's rendered markup, its refusal messages, and its stylesheet lifetime |
+| `test/integration.test.mjs` | The plugin against a transcribed 0.3.0 registry: defaults, saves, refusals, and a stale write |
 
 `test/activation.test.mjs` exists because the most expensive defect found during
 development was an activation-time throw that removed every registration at once
@@ -584,7 +505,9 @@ what a real first mount looks like.
 
 `test/manifest.test.mjs` reproduces the kernel's own manifest checks — platform,
 `exports["./client"]` shape, file existence, and the ModuleLoader envelope — so a
-packaging mistake is caught before it is blamed on the live graph.
+packaging mistake is caught before it is blamed on the live graph. It also pins
+`engines.dsh`, because that field is the only thing that makes DSH refuse a
+plugin it cannot host, and its absence is silent.
 
 ## Versioning
 
@@ -601,6 +524,8 @@ bump to change: command ids (`keyboard-shortcut.*`), the section id
 (`keyboard-shortcut`), the storage key (`dsh.keyboard-shortcut.v1`), and the
 locale namespace (`keyboard-shortcut`).
 
-`dsh.compatibility.dshReleases` records per-release compatibility as evidence
-rather than as a range, and is updated when the plugin is verified against a DSH
-release.
+`engines.dsh` is the supported requirement declaration: DSH evaluates it before
+anything else and refuses a plugin whose range does not accept the running
+release. The range is a caret on the release the plugin was verified against, so
+a new minor line is a deliberate, visible decision rather than an accident of a
+`<` bound that a prerelease can slip through.

@@ -1,6 +1,6 @@
 {
   "name": "dsh-keyboard-shortcut",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "A Keyboard Shortcuts settings page for DeepSeek Harness (DSH) with permission-mode cycling, reasoning-effort stepping, prompt navigation, and an optional composer key remap.",
   "type": "module",
   "main": "lib/index.js",
@@ -44,7 +44,8 @@
   "author": "OZONGO",
   "license": "MIT",
   "engines": {
-    "node": ">=22.12.0"
+    "dsh": "^0.3.0-rc.1",
+    "node": ">=24.22.3"
   },
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -59,25 +60,18 @@
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
-    "compatibility": {
-      "dshReleases": {
-        "0.2.0-rc.1": "unknown",
-        "0.2.0-rc.2": "compatible",
-        "0.2.1-rc.2": "compatible"
-      }
-    },
     "client": {
       "inject": [],
       "platform": "web"
     }
   },
   "peerDependencies": {
-    "react": "^18.2.0"
+    "react": "^19.3.1"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",
-    "react": "18.3.1",
-    "react-dom": "^18.3.1"
+    "react": "19.3.1",
+    "react-dom": "^19.3.1"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",

@@ -81,7 +81,8 @@ function sidebarFor(options = {}) {
   return {
     calls,
     tabs,
-    screen: () => (sessionId === undefined ? undefined : { sessionId }),
+    // The published member: the session whose tabs the sidebar is showing.
+    mounted: { getSnapshot: () => sessionId, subscribe: () => () => {} },
     isExpanded: () => options.expanded ?? false,
     toggleExpanded: () => {
       calls.toggled += 1
@@ -161,6 +162,13 @@ describe('openStatusPage', () => {
     const sidebar = sidebarFor({ sessionId: undefined })
     assert.equal(openStatusPage(sidebar, { storage: storageFor() }), 'no-session')
     assert.deepEqual(sidebar.calls.opened, [])
+  })
+
+  it('reports no-session when the sidebar face omits the mounted observable', () => {
+    // `mounted` is the published member; a composition that provides a different
+    // shape must degrade to "unavailable" rather than throw into the dispatcher.
+    const sidebar = { openTab: () => assert.fail('must not open a tab without a session') }
+    assert.equal(openStatusPage(sidebar, { storage: storageFor() }), 'no-session')
   })
 
   it('opens a browser tab at the status page when none is open', () => {

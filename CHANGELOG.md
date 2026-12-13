@@ -5,6 +5,60 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-13
+
+DSH 0.3.0 marks its Desktop document and provides the native keyboard bridge, so
+the shortcut registry now classifies a Desktop window correctly. That removes the
+reason this plugin delivered five of its combinations itself, and this release
+drops that machinery rather than leaving it dormant. It is a breaking release for
+anyone on DSH 0.2.x: this version refuses to load there.
+
+### Changed
+
+- **Requires DSH `0.3.0-rc.1` or newer, in the `0.3` line.** The requirement is
+  declared as `engines.dsh`, which is the only field DSH evaluates; the
+  `dsh.compatibility.dshReleases` map this package carried was not read by any
+  DSH code path and is gone. `engines.node` moves to `>=24.22.3`, the oldest Node
+  DSH itself supports.
+- **React 19.** The peer range is `^19.3.1` and the development pin is `19.3.1`,
+  matching the version the client module table provides. DSH no longer supports
+  React 18; the bundle's only module request is still `react`.
+- **The navigation glyph uses `settings.section.icon`.** DSH 0.3.0 declares that
+  slot, so the glyph is a registered component instead of a `MutationObserver`
+  patch over the settings navigation's DOM. The patch, its CSS-mask conversion,
+  and its selectors are gone.
+- **Plugin stylesheets are released with the plugin.** The page and the notice
+  overlay install their `<style>` element for exactly as long as they are
+  mounted; the 0.3.0 renderer only removes the stylesheets it installed itself,
+  so a plugin that appended one and never removed it kept stale CSS after a live
+  module replacement.
+- **The status-page shortcut reads `sidebarRight.mounted`.** The controller's
+  `screen()` method is private and outside the published interface; `mounted` is
+  the published observable that answers the same question.
+- **A binding write that loses a revision race is retried.** DSH 0.3.0 re-syncs
+  the shortcut definitions whenever any command registers, so a `stale` revision
+  during a save is ordinary rather than exceptional.
+
+### Removed
+
+- **The self-delivery path.** `src/client/shell.js` (the window classification
+  and a transcription of the registry's reservation rules),
+  `src/client/deliver.js` (the raw-input delivery table), the fallback binding
+  table in `bindings.js`, the `bindings` field of the preference document, and
+  the settings page's "delivered by this plugin" note. Every binding this plugin
+  declares is now stored and dispatched by the shortcut registry, so one press
+  can no longer be reachable from two places.
+- The tests that pinned that path: `test/deliver.test.mjs`,
+  `test/nav-icon.test.mjs`, and the shell-classification cases of
+  `test/bindings.test.mjs`.
+
+### Fixed
+
+- **Recording a shortcut could report a stale revision as a failure** when
+  another plugin registered a command between the page reading the revision and
+  writing it. The write is retried up to four times; a genuinely stale document
+  still reports `status.stale`.
+
 ## [0.2.1] - 2026-10-24
 
 ### Fixed

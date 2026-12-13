@@ -9,12 +9,11 @@
  *
  * ## Why the service is shaped like the plugin's own
  *
- * The page no longer filters the catalog itself. A catalog row carries the
- * *registry's* binding, which is empty for every command this window cannot
- * store — the case the plugin exists to work around — so the service publishes
- * effective rows (`ownedRows`, `foreignRows`) instead and the page renders them
- * as given. These tests therefore build the service the same way `index.js`
- * does, rather than pretending the catalog is the source of truth.
+ * The page does not read the catalog itself: it needs the two page keys, which
+ * have no catalog row at all, the refusal classification of a save, and the list
+ * of commands this plugin may edit. The service publishes those (`ownedRows`,
+ * `foreignRows`, `fixedKeys`, `saveBinding`) and the page renders them as given.
+ * These tests therefore build the service the same way `index.js` does.
  *
  * Rendering goes through `react-dom/server`, which needs no DOM. That is also
  * why every `useSyncExternalStore` call passes a `getServerSnapshot`: without it
@@ -27,7 +26,7 @@ import { describe, it } from 'node:test'
 import { createElement as h } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-import { createSettingsPage, describeFailure } from '../src/client/settings-page.js'
+import { createSettingsPage, describeFailure, injectStyles } from '../src/client/settings-page.js'
 
 /** The class prefix the page uses for its rows. */
 const ROW = 'dshKbd_row'
@@ -47,7 +46,6 @@ function ownedRow(overrides = {}) {
     modified: false,
     issue: null,
     conflicts: [],
-    source: 'registry',
     ...overrides
   }
 }
@@ -71,7 +69,7 @@ const FOREIGN_ROW = {
  * @returns The service face plus the writes it recorded.
  */
 function serviceFor(options = {}) {
-  const prefs = { optimizeComposerKeys: false, takeOverShortcutKey: true, bindings: {}, ...options.prefs }
+  const prefs = { optimizeComposerKeys: false, takeOverShortcutKey: true, ...options.prefs }
   const fixed =
     options.fixed ??
     [
@@ -83,7 +81,6 @@ function serviceFor(options = {}) {
   const service = {
     writes,
     ownedCommandIds: new Set((options.owned ?? [ownedRow()]).map((row) => row.id)),
-    selfDelivery: options.selfDelivery ?? false,
     ownedRows: () => options.owned ?? [ownedRow()],
     foreignRows: () => options.foreign ?? [],
     getCatalog: () => options.catalog ?? [],
@@ -193,20 +190,13 @@ describe('settings page rendering', () => {
   })
 
   it('renders an unbound command as the "no shortcut" placeholder', () => {
-    const markup = render(serviceFor({ owned: [ownedRow({ binding: null, keys: [], source: 'unbound' })] }))
+    const markup = render(serviceFor({ owned: [ownedRow({ binding: null, keys: [] })] }))
     assert.match(markup, /t:row\.unbound/u)
   })
 
   it('marks a reserved binding rather than hiding it', () => {
     const markup = render(serviceFor({ owned: [ownedRow({ issue: 'reserved' })] }))
     assert.match(markup, /t:row\.reserved/u)
-  })
-
-  it('says a self-delivered binding is not in the application reference', () => {
-    // A user who looks for the binding in DSH's own shortcut reference would
-    // not find it, so the row has to say why.
-    const markup = render(serviceFor({ owned: [ownedRow({ source: 'plugin' })], selfDelivery: true }))
-    assert.match(markup, /t:row\.selfDelivered/u)
   })
 
   it('reports a conflict with the command that holds the combination', () => {
@@ -283,9 +273,76 @@ describe('settings page rendering', () => {
     assert.equal(count(markup, 't:row.change'), 2, 'both owned rows must be editable')
   })
 
-  it('explains the misclassified window once, not per row', () => {
-    const markup = render(serviceFor({ selfDelivery: true }))
-    assert.equal(count(markup, 't:page.selfDelivery'), 1)
+})
+
+/**
+ * Build a document double with a `<head>` and removable style elements.
+ *
+ * @returns The document double.
+ */
+function fakeDocument() {
+  const head = {
+    children: [],
+    appendChild(node) {
+      this.children.push(node)
+      node.isConnected = true
+    }
+  }
+  return {
+    head,
+    createElement(tag) {
+      return {
+        tag,
+        dataset: {},
+        textContent: '',
+        isConnected: false,
+        remove() {
+          head.children = head.children.filter((child) => child !== this)
+          this.isConnected = false
+        }
+      }
+    }
+  }
+}
+
+describe('settings page stylesheet', () => {
+  it('installs the page stylesheet and removes it when the page unmounts', () => {
+    // DSH's renderer only removes the stylesheets it installed itself, so a
+    // plugin that appends one and never removes it leaves its CSS behind after
+    // being disabled — and keeps stale text after a live module replacement.
+    const doc = fakeDocument()
+    const release = injectStyles(doc)
+    assert.equal(doc.head.children.length, 1)
+    const [tag] = doc.head.children
+    assert.equal(tag.dataset.plugin, 'dsh-keyboard-shortcut')
+    assert.equal(tag.dataset.path, 'src/client/settings-page.js')
+    assert.match(tag.textContent, /dshKbd_row/u)
+
+    release()
+    assert.equal(doc.head.children.length, 0, 'unmounting must take the CSS with it')
+  })
+
+  it('keeps one element while a second page is still mounted', () => {
+    const doc = fakeDocument()
+    const first = injectStyles(doc)
+    const second = injectStyles(doc)
+    assert.equal(doc.head.children.length, 1, 'one element per document, not one per page')
+
+    first()
+    assert.equal(doc.head.children.length, 1, 'the second page still needs the rules')
+    second()
+    assert.equal(doc.head.children.length, 0)
+  })
+
+  it('releases only once when a disposer is called twice', () => {
+    const doc = fakeDocument()
+    const release = injectStyles(doc)
+    const other = injectStyles(doc)
+    release()
+    release()
+    assert.equal(doc.head.children.length, 1, 'a double release must not remove another page\'s CSS')
+    other()
+    assert.equal(doc.head.children.length, 0)
   })
 })
 

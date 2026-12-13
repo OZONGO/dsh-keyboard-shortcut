@@ -7,7 +7,7 @@ How to build, test, install for local development, and release
 
 | Tool | Version | Notes |
 |---|---|---|
-| Node.js | `>=22.12.0` | `npm test` runs the suite with `node --test` |
+| Node.js | `>=24.22.3` | `npm test` runs the suite with `node --test`; this is also the oldest Node DSH itself supports |
 | npm | any recent | only for installing dev dependencies |
 
 Nothing else is needed. The build uses esbuild; the tests use Node's built-in
@@ -30,8 +30,8 @@ src/client/
   index.js               composition root: owns stores, wires every registration
   locales.js             en/zh dictionaries
   prefs.js               the two preferences, in browser storage
-  icons.js               the keyboard glyph
-  nav-icon.js            DOM patch that puts the glyph on the settings row
+  icons.js               the keyboard glyph, registered in `settings.section.icon`
+  styles.js              the plugin's own stylesheet elements, and their lifetime
   slots.js               defensive readers over the slot ledger
   settings-page.js       the settings page component
   notices.js             the transient feedback surface
@@ -40,9 +40,8 @@ src/client/
   effort-step.js         reasoning-effort stepping
   prompt-nav.js          previous/next input
   composer-keys.js       the Enter-gesture remap
-  shell.js               classifies the window and mirrors the reservation table
-  bindings.js            the declared defaults, and the fallback binding table
-  deliver.js             delivers combinations the registry cannot hold
+  platform.js            the device profile a binding is presented against
+  bindings.js            the declared defaults, and binding normalization
 scripts/build.mjs        the build
 lib/                     build output, committed
 test/                    unit, activation, integration, and manifest tests
@@ -99,27 +98,27 @@ node --test test/prefs.test.mjs   # one file
 |---|---|
 | `prefs.test.mjs` | The preference store under absent, throwing, and unreadable storage |
 | `composer-keys.test.mjs` | The gesture table and the property rewrite, including a non-extensible event |
-| `nav-icon.test.mjs` | The mask data URI and the slot readers, including the shell's sort order |
+| `bindings.test.mjs` | The declared defaults, the device profile, and binding normalization |
 | `locales.test.mjs` | Key-set and placeholder parity between languages |
-| `manifest.test.mjs` | Every packaging fact the client-module kernel validates |
-| `activation.test.mjs` | That `apply` survives a context carrying only its declared services |
+| `manifest.test.mjs` | Every packaging fact the kernel validates, plus the `engines.dsh` range |
+| `activation.test.mjs` | That `apply` survives a context carrying only its declared services, and that the slots and commands are registered |
 | `effort-step.test.mjs` | Stepping the reasoning level, clamping at both ends, and the refused cases |
 | `permission-cycle.test.mjs` | Reading, advancing, and wrapping the permission catalog |
 | `open-settings.test.mjs` | The `Ctrl+/` reconciliation matrix |
-| `settings-page.test.mjs` | The page's rendered markup through `react-dom/server` |
+| `settings-page.test.mjs` | The page's rendered markup through `react-dom/server`, its refusal messages, and its stylesheet lifetime |
 | `key-codes.test.mjs` | The registry's accepted-code whitelist |
 | `status-page.test.mjs` | The status-page reuse rule and the session scoping of the lookup |
 | `todo-toggle.test.mjs` | Panel selection, the composer-region preference, and the empty-list answer |
-| `bindings.test.mjs` | The shell classification, the mirrored reservation table, and the fallback binding table |
-| `deliver.test.mjs` | Which raw strokes belong to the plugin, and which are left to someone else |
-| `integration.test.mjs` | Both reported defects, driven through the built bundle against a stand-in registry |
+| `integration.test.mjs` | The plugin against a transcribed 0.3.0 registry, driven through the built bundle |
 
 `integration.test.mjs` is the one to extend when a behaviour depends on how DSH
-*classifies* the window rather than on anything this plugin owns. Its stand-in
-reproduces `detectEnvironment`, `resolveShortcutDefault`, `bindingIssue`, and
-`ShortcutPersistence.edit` from `@deepseek-ai/dsh-client-shortcuts`; if a DSH
-upgrade changes one of those, the stand-in is where the change is recorded, and
-a failure there is a real compatibility break rather than a stale mock.
+*classifies* the window or *stores* a binding rather than on anything this plugin
+owns. Its stand-in reproduces `detectEnvironment`, `resolveShortcutDefault`,
+`bindingIssue`, and `ShortcutPersistence.edit` from
+`@deepseek-ai/dsh-client-shortcuts`, including the 0.3.0 rule that registration
+validates the effective default of all six profiles; if a DSH upgrade changes one
+of those, the stand-in is where the change is recorded, and a failure there is a
+real compatibility break rather than a stale mock.
 
 Four of these exist because of specific defects rather than for coverage:
 
@@ -178,6 +177,8 @@ The Host exposes read-only Inspect providers. After enabling the plugin:
 
 - `Slots` with root `settings.section` should list this plugin's section at its
   configured order.
+- `Slots` with root `settings.section.icon` should list this plugin's glyph for
+  the section id `keyboard-shortcut`.
 - `Slots` with root `shell.overlay` should list `keyboard-shortcut-notices`.
 - `Config` with name `dsh-keyboard-shortcut` should report the Host row.
 
@@ -211,9 +212,9 @@ own.
 
 1. Update `CHANGELOG.md`; move `Unreleased` entries under the new version.
 2. Bump `version` in `package.json`.
-3. Update `dsh.compatibility.dshReleases` for any DSH release this version was
-   verified against. Record compatibility per release as evidence rather than as
-   a range.
+3. Update `engines.dsh` when this version is verified against a new DSH release
+   line. DSH evaluates that range and nothing else; a caret on the verified
+   release is the form that accepts its prereleases and rejects the next line.
 4. `npm test` — the suite includes the build check, so this also proves the
    committed artifacts match the sources.
 5. `npm pack --dry-run` and confirm the tarball contains `lib/`, `src/`, `docs/`,

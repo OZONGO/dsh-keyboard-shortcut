@@ -21,44 +21,25 @@ they are read by the plugin rather than registered, so they appear on the
 settings page as read-only rows. The reason is covered under
 [Why the page keys have no binding](#why-the-page-keys-have-no-binding).
 
-## Two delivery paths, and why
+## One delivery path
 
-A binding reaches its command one of two ways, and the difference is visible in
-the application: a **registry** binding appears in DSH's own shortcut reference
-and can be edited there too, while a **self-delivered** binding is held by this
-plugin and appears only on its own settings page.
+`@deepseek-ai/dsh-client-shortcuts` owns every binding this plugin declares. It
+stores the combination, lists it in DSH's own shortcut reference, and dispatches
+the key — natively, through the desktop application's keyboard bridge, when the
+window is a DSH Desktop window.
 
-The split exists because of how the shortcut service classifies the window it
-runs in. `@deepseek-ai/dsh-client-shortcuts` reads exactly one marker,
-`document.documentElement.dataset.platform`. Present, and the service is a
-**Desktop** service: it requires the native keyboard bridge
-(`window.dshDesktop.keyboard`), short-circuits its reservation table, and accepts
-any combination. Absent, and the service is a **Web** service: defaults are
-validated against the browser allowlist and every edit is re-validated against
-the same table.
+That was not true before DSH 0.3.0. The packaged Desktop shell published no
+`html[data-platform]` marker, so the service classified it as `web:<os>`: the
+`desktop:*` defaults below resolved to nothing and recording one of those
+combinations was refused. The plugin answered by classifying the window itself
+and delivering those combinations from raw keydown events. DSH 0.3.0 marks the
+document and provides the native bridge, so the registry classifies the window
+correctly and that second path — with its fallback table and its copy of the
+reservation rules — is gone. [design.md](design.md) keeps the reasoning.
 
-The packaged DSH Desktop shell is an Electron window composed over the Web
-client, and it deliberately publishes no `data-platform` marker — that marker
-would make the service demand a native bridge the shell does not provide, and the
-service constructor throws without it. So a real desktop application is
-classified `web:<os>`, with two consequences:
-
-- the `desktop:*` defaults below resolve to nothing, so every shortcut shipped
-  unbound; and
-- recording one back reported **"The application did not accept the change."**,
-  because `bindingIssue(binding, 'web', platform)` refuses the write.
-
-The plugin therefore reads the shell for itself (`shell.js`) and delivers the
-combinations the registry refuses *only* because of that misclassification
-(`deliver.js`). The two paths are mutually exclusive — a command is
-self-delivered only while the registry holds no binding for it — so one press
-never runs an action twice. A combination a desktop window also reserves
-(<kbd>Ctrl</kbd>+<kbd>C</kbd>, <kbd>Ctrl</kbd>+<kbd>V</kbd>, …) is never
-hijacked, and a stroke inside a terminal, inside a modal, or already consumed by
-another handler is left alone.
-
-In a genuine Desktop service, and in a real browser, the registry owns every
-binding and this second path stays empty.
+The only exception is the two page keys, whose codes the registry's whitelist
+rejects outright: they are read from the registry's raw-input hook, which is
+covered under [Why the page keys have no binding](#why-the-page-keys-have-no-binding).
 
 ## Why some defaults are Desktop-only
 
@@ -248,8 +229,7 @@ Where the change is written depends on whether the registry can hold it:
 | Recorded combination | Stored in | Appears in DSH's shortcut reference |
 |---|---|---|
 | Accepted by the registry | The application's key-binding store | Yes, editable there too |
-| Refused only because this window is misclassified | This plugin's preference document | No; the row says so |
-| Reserved on a desktop window too | Nowhere; the row reports the reason | — |
+| Refused by the registry | Nowhere; the row reports the reason | — |
 
 A refused save is reported as the reason, not as a generic failure: the row says
 which command holds the combination, that the combination needs a modifier, that
@@ -287,9 +267,7 @@ Turning off `takeOverShortcutKey` restores both defaults.
 
 A combination belongs to one command. When recording a new binding, the page asks
 the registry which commands already hold the combination and refuses it, naming
-them. The same check is applied to a combination the plugin will deliver itself,
-because the registry's conflict list is not a property of where a binding is
-stored. The read-only **Application shortcuts** table lists those other commands,
+them. The read-only **Application shortcuts** table lists those other commands,
 which is what makes the refusal legible.
 
 At registration time the same rule applies to declared defaults: if another

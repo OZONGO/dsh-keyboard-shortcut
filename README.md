@@ -21,12 +21,15 @@ the built-in commands.
 
 | Requirement | Minimum |
 |---|---|
-| DeepSeek Harness | `0.2.0-rc.2` |
-| Node.js (for building from source) | `22.12.0` |
+| DeepSeek Harness | `0.3.0-rc.1` |
+| Node.js (for building from source) | `24.22.3` |
 
 This plugin is a **client plugin**: everything it does happens in the browser
 half. Its Host half is an empty `apply` that exists only so DSH serves the
 browser bundle.
+
+The DSH requirement is declared as `engines.dsh`, so a Host this version was not
+built for refuses the bundle instead of loading it and misbehaving.
 
 ## Install
 
@@ -89,27 +92,22 @@ The switch is off by default.
 
 ## Configuration
 
-The plugin reads two switches and one binding table from browser storage. Both
-switches are off-by-default except the shortcut takeover, and all of it is per
-device.
+The plugin reads two switches from browser storage. The composer switch is
+off by default, the shortcut takeover is on, and both are per device.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `optimizeComposerKeys` | `false` | Rotate the composer's Enter gestures |
 | `takeOverShortcutKey` | `true` | Give <kbd>Ctrl</kbd>+<kbd>/</kbd> to this plugin |
-| `bindings` | `{}` | Combinations this plugin delivers itself (see below) |
 
 Preferences live in `localStorage` under `dsh.keyboard-shortcut.v1`, beside the
 key bindings DSH itself stores per device. They are not in the Host settings
 document, so one machine's choice cannot rewrite another's.
 
 Changing a binding through the settings page writes to DSH's own shortcut store —
-`localStorage` on Web, `userData/keybindings.json` under Electron — whenever the
-registry accepts the combination, so the binding also appears in DSH's shortcut
-reference. In the DSH Desktop shell, which the shortcut service classifies as a
-browser, a few combinations cannot be stored there; those are kept in
-`bindings` and delivered by the plugin instead, and the settings page says so on
-the row.
+`localStorage` on Web, `userData/keybindings.json` under Electron — so the
+binding also appears in DSH's shortcut reference and can be changed there too.
+The plugin never stores a binding of its own.
 
 ## Permissions
 
@@ -124,19 +122,10 @@ built-in picker runs. It performs no filesystem access and no network requests.
   and macOS, and browsers claim <kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>Ctrl</kbd>+<kbd>8</kbd>
   for tab switching. <kbd>Alt</kbd>+<kbd>A</kbd> and <kbd>Ctrl</kbd>+<kbd>L</kbd>
   are not admitted by the browser allowlist at all — a single non-primary
-  modifier is refused, and both keys are spoken for. All five commands exist on
-  every platform and can be bound by hand; they simply ship unbound where the
-  combination cannot work.
-- **The DSH Desktop shell is classified as a browser by the shortcut service.**
-  It publishes no `html[data-platform]` marker — that marker would make the
-  service demand a native keyboard bridge the shell does not provide, and the
-  service throws without one — so `desktop:*` defaults never resolve and the
-  registry refuses to store the combinations above. The plugin detects the
-  window itself and delivers them through `observeFixedInput`, the same raw-input
-  path the page keys use. A registry binding always wins, so one press never runs
-  an action twice, and a combination a desktop window also reserves
-  (<kbd>Ctrl</kbd>+<kbd>C</kbd>, <kbd>Ctrl</kbd>+<kbd>V</kbd>, …) is never taken
-  over. See [docs/shortcuts.md](docs/shortcuts.md).
+  modifier is refused, and both keys are spoken for. DSH validates a default
+  against all six device profiles at registration, so declaring one of these for
+  Web would take the whole command down. All five commands exist in a Web window
+  and can be bound by hand; they simply ship unbound there.
 - **The status-page shortcut reuses a page, not a tab.** The sidebar browser
   registers itself as a tab type that may appear more than once, so opening it
   through the sidebar's own API always mints a new tab. The plugin therefore
@@ -161,17 +150,10 @@ built-in picker runs. It performs no filesystem access and no network requests.
   The keyboard layer forwards every keydown to `observeFixedInput` regardless of
   registration, so the keys work; they just have no catalog row, and the settings
   page lists them from a local table as non-rebindable rows.
-- **A self-delivered binding is invisible to DSH's shortcut reference.** It is
-  held by this plugin, so only this plugin's settings page lists it. The row says
-  so; if DSH later marks its desktop windows, every binding returns to the
-  registry and this limitation disappears.
 - **The composer remap is a DOM-layer integration.** The composer's keymap is
   private to `dsh-client-ui-conversation`; the option rewrites an event's
   modifier flags rather than reimplementing the send logic. See
   [docs/design.md](docs/design.md) for the reasoning and the failure mode.
-- **The settings navigation glyph is a DOM patch.** DSH chooses navigation icons
-  with a hardcoded switch on the section id and offers no icon field on the
-  registration, so the glyph is applied with a CSS mask.
 - **Recording loses React state.** Rebinding re-registers the command and
   re-renders the page, like any catalog change.
 

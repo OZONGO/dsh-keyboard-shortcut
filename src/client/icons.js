@@ -1,7 +1,15 @@
 /**
  * @module dsh-keyboard-shortcut/icons
  *
- * The keyboard glyph used for this plugin's Settings navigation row.
+ * The keyboard glyph for this plugin's Settings navigation row.
+ *
+ * ## Where it is rendered
+ *
+ * Through the `settings.section.icon` slot, which the Settings shell declares
+ * (`inline: true`, list, root scope) and renders inside the row's own icon
+ * container. The shell passes `{ size, active }`, calls the component with the
+ * standard slot props, and falls back to its built-in gear for any section id it
+ * does not know — so a section that registers here keeps the gear off its row.
  *
  * ## Matching the product icon set
  *
@@ -17,49 +25,48 @@
  *
  * The body is a 13 x 7 rounded rectangle inset one pixel from the 16px box, so
  * it optically matches the weight of the shipped rounded-rectangle icons. Keys
- * are one-unit ticks on a 2.4-unit pitch in two rows, with a wider space bar on
+ * are one-unit ticks on a 2.8-unit pitch in two rows, with a wider space bar on
  * the third row, which stays legible at the 16px render size the settings
  * navigation uses.
- *
- * @example
- * ctx.slots.register({ ..., navIcon: keyboardIcon })
  */
+
+import { createElement as h } from 'react'
 
 /** Stroke width matching DSH's "Medium" icon weight. */
 export const ICON_MEDIUM_STROKE = 1.3
 
+/** Key ticks of the upper row, as horizontal one-unit strokes. */
+const UPPER_KEYS = ['M4.15 6.65h.01', 'M6.95 6.65h.01', 'M9.75 6.65h.01', 'M11.85 6.65h.01']
+
+/** Key ticks of the lower row. */
+const LOWER_KEYS = ['M4.15 8.35h.01', 'M6.95 8.35h.01', 'M9.75 8.35h.01']
+
 /**
- * Build the keyboard icon as an inline SVG source string.
+ * The keyboard glyph.
  *
- * The result is raw SVG markup rather than a React element so the same glyph
- * can be injected as a CSS mask by the navigation-icon patch, which runs
- * outside React and must not hold a reference to a React node.
- *
- * @param options - Optional rendering options.
- * @param options.size - Rendered edge length in CSS pixels. Defaults to 16.
- * @param options.strokeWidth - Outline weight in viewBox units. Defaults to
- * {@link ICON_MEDIUM_STROKE}.
- * @returns SVG markup with no XML declaration, safe to inline or to encode as a
- * `data:` URI.
+ * @param props - Slot props; `size` is the rendered edge length in CSS pixels.
+ * @returns The SVG element.
  */
-export function keyboardIconSvg({ size = 16, strokeWidth = ICON_MEDIUM_STROKE } = {}) {
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" ` +
-    `viewBox="0 0 16 16" fill="none" stroke-width="${strokeWidth}" ` +
-    `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+export function KeyboardIcon(props) {
+  const size = typeof props?.size === 'number' ? props.size : 16
+  return h(
+    'svg',
+    {
+      width: size,
+      height: size,
+      viewBox: '0 0 16 16',
+      fill: 'none',
+      strokeWidth: ICON_MEDIUM_STROKE,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      'aria-hidden': true,
+      focusable: false
+    },
     // Body: 13 x 7 rounded rectangle, 1px inset from the 16px box.
-    `<rect x="1.65" y="4.5" width="12.7" height="7" rx="1.5" stroke="currentColor"/>` +
-    // Upper key row, four keys on a 2.8-unit pitch.
-    `<path d="M4.15 6.65h.01" stroke="currentColor"/>` +
-    `<path d="M6.95 6.65h.01" stroke="currentColor"/>` +
-    `<path d="M9.75 6.65h.01" stroke="currentColor"/>` +
-    `<path d="M11.85 6.65h.01" stroke="currentColor"/>` +
-    // Lower key row, three keys.
-    `<path d="M4.15 8.35h.01" stroke="currentColor"/>` +
-    `<path d="M6.95 8.35h.01" stroke="currentColor"/>` +
-    `<path d="M9.75 8.35h.01" stroke="currentColor"/>` +
+    h('rect', { x: 1.65, y: 4.5, width: 12.7, height: 7, rx: 1.5, stroke: 'currentColor' }),
+    ...UPPER_KEYS.map((d, index) => h('path', { key: `upper-${index}`, d, stroke: 'currentColor' })),
+    ...LOWER_KEYS.map((d, index) => h('path', { key: `lower-${index}`, d, stroke: 'currentColor' })),
     // Space bar: the widest key, centred.
-    `<path d="M4.65 10.05h6.7" stroke="currentColor"/>` +
-    `</svg>`
+    h('path', { d: 'M4.65 10.05h6.7', stroke: 'currentColor' })
   )
 }

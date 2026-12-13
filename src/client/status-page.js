@@ -18,7 +18,7 @@
  *
  * ## Where a tab's address is read from
  *
- * The sidebar publishes an inventory of open tabs — `{sessionId, tabId, kind,
+ * The controller keeps an inventory of open tabs — `{sessionId, tabId, kind,
  * contentId}` — and a page's `contentId` is `sidebar://browser/<uuid>`, which
  * says nothing about the address inside it. The address lives in the browser
  * tab type's own persisted store (`dsh.sidebar-browser.v1.<sessionId>`, written
@@ -26,6 +26,10 @@
  * shape rather than a contract: when it is missing or shaped differently the
  * reader reports "unknown" and the caller falls back to the tab this plugin
  * opened last, which is the only address it can vouch for.
+ *
+ * The inventory itself is a member of the controller class rather than of the
+ * published `ISidebarRight` face, so both it and the browser store are read
+ * defensively: an absent member degrades the shortcut to "open a new tab".
  *
  * ## Why the plugin performs the open itself
  *
@@ -42,8 +46,9 @@
  * ## What the controller will and will not do
  *
  * `focus(tabId)` is a no-op for a tab outside the on-screen session's layout, so
- * the reuse path is gated on `screen()` rather than on a `try`/`catch`. The
- * column expands itself on any open, so only the reuse path needs an explicit
+ * the reuse path is gated on the published `mounted` observable — the session
+ * whose tabs the sidebar is showing — rather than on a `try`/`catch`. The column
+ * expands itself on any open, so only the reuse path needs an explicit
  * expansion.
  *
  * If DSH later exposes "reveal this address, reusing the tab that already holds
@@ -159,9 +164,9 @@ export function browserTabAddress(storage, sessionId, tabId) {
 export function openStatusPage(sidebar, options = {}) {
   if (sidebar === undefined) return 'no-sidebar'
 
-  const screen = typeof sidebar.screen === 'function' ? sidebar.screen() : undefined
-  if (screen === undefined) return 'no-session'
-  const sessionId = screen.sessionId
+  const mounted = sidebar.mounted?.getSnapshot?.()
+  if (typeof mounted !== 'string' || mounted === '') return 'no-session'
+  const sessionId = mounted
 
   const storage = 'storage' in options ? options.storage : safeStorage()
   const tabs = sidebar.openTabs?.getSnapshot?.() ?? []

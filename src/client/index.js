@@ -4,33 +4,37 @@
  * Browser half of `dsh-keyboard-shortcut`.
  *
  * This module is the plugin's composition root: it owns the preference store,
- * the shell classification, the notice surface, and every registration the
- * plugin contributes. The behaviour itself lives in the sibling modules, each
- * of which documents the DSH interface it depends on and what it does when that
- * interface is absent.
+ * the device profile, the notice surface, and every registration the plugin
+ * contributes. The behaviour itself lives in the sibling modules, each of which
+ * documents the DSH interface it depends on and what it does when that interface
+ * is absent.
  *
  * ## What it contributes
  *
  * | Contribution | Seat |
  * |---|---|
  * | Keyboard Shortcuts page | `settings.section` |
- * | Keyboard glyph on its navigation row | DOM patch, see `nav-icon.js` |
+ * | Keyboard glyph on its navigation row | `settings.section.icon` |
  * | Transient action feedback | `shell.overlay` |
  * | Five application commands | `ctx.shortcuts.register` |
- * | Self-delivery of refused combinations | `observeFixedInput`, see `deliver.js` |
  * | Previous/next input | `observeFixedInput` only — see `NAV_KEYS` |
  * | Composer Enter remap | capture-phase `keydown`, see `composer-keys.js` |
  *
- * ## Two delivery paths, one action table
+ * ## Delivery
  *
- * A DSH Desktop window built over the Web client is classified as `web:<os>`
- * by the shortcut registry, so its `desktop:*` defaults never resolve and the
- * combinations they name cannot even be stored — `shell.js` and `bindings.js`
- * carry the full explanation. The plugin therefore keeps one action per command
- * and two ways to reach it: the registry's own dispatch when it holds a
- * binding, and raw-input delivery when it cannot. Both call the same function,
- * so the two paths cannot diverge, and a command is self-delivered only while
- * the registry holds no binding for it, so one press never runs an action twice.
+ * The shortcut registry owns every combination this plugin declares: it stores
+ * the binding, renders it in the application's shortcut reference, and
+ * dispatches the key. One action per command is reachable from exactly one
+ * place — the command's `resolve` — so a press can never run an action twice.
+ *
+ * The two page keys are the exception, and not by choice: the registry validates
+ * every declared code against a closed whitelist that excludes `PageUp` and
+ * `PageDown`, so they are read from `observeFixedInput` alone (see `NAV_KEYS`).
+ *
+ * Before DSH 0.3.0 the registry classified the packaged Desktop window as a Web
+ * window, so this plugin delivered five combinations itself. DSH 0.3.0 marks the
+ * document and provides the native keyboard bridge, so that path is gone;
+ * `docs/design.md` keeps the reasoning.
  *
  * ## Dependency policy
  *
@@ -54,8 +58,7 @@
  */
 
 import { NS, en, zh } from './locales.js'
-import { installNavIcon } from './nav-icon.js'
-import { keyboardIconSvg } from './icons.js'
+import { KeyboardIcon } from './icons.js'
 import { createPrefs } from './prefs.js'
 import { createNotices, createNoticeOverlay } from './notices.js'
 import { installComposerKeys } from './composer-keys.js'
@@ -65,18 +68,9 @@ import { navigateInput } from './prompt-nav.js'
 import { openStatusPage } from './status-page.js'
 import { toggleTodoList } from './todo-toggle.js'
 import { createSettingsPage } from './settings-page.js'
-import { sectionIndex } from './slots.js'
 import { openShortcutSection, reconcileShortcutKey, OPEN_COMMAND_ID, SECTION_ID } from './open-settings.js'
-import { readShell, hijackIssue } from './shell.js'
-import {
-  DEFAULT_BINDINGS,
-  DEFAULTED_COMMANDS,
-  fallbackBinding,
-  hasOverride,
-  normalizeBinding,
-  presentKeys
-} from './bindings.js'
-import { buildDeliveryTable, installDelivery } from './deliver.js'
+import { readPlatform } from './platform.js'
+import { DEFAULT_BINDINGS, DEFAULTED_COMMANDS, normalizeBinding } from './bindings.js'
 
 /** Cordis services this plugin requires before it can mount. */
 export const inject = ['slots', 'locale', 'shortcuts']
@@ -95,6 +89,9 @@ const RECONCILE_ATTEMPTS = 20
 
 /** Delay between startup reconciliation attempts, in milliseconds. */
 const RECONCILE_DELAY_MS = 250
+
+/** Attempts allowed for one registry write that reports a stale revision. */
+const WRITE_ATTEMPTS = 4
 
 /**
  * Page keys for prompt navigation.
@@ -179,8 +176,11 @@ export function apply(ctx) {
     else console.warn(`[dsh-keyboard-shortcut] ${message}`, error)
   }
 
-  // ── Shell classification ──────────────────────────────────────────────────
-  const shell = readShell({ document: doc })
+  // ── Device profile ────────────────────────────────────────────────────────
+  // The registry classifies the window itself; this is only the profile it
+  // presents a binding against, which decides how recorded modifiers are
+  // ordered and how keycaps read.
+  const platform = readPlatform()
 
   // ── Preferences ───────────────────────────────────────────────────────────
   const prefs = createPrefs(safeStorage())
@@ -239,13 +239,13 @@ export function apply(ctx) {
 
   // ── Actions ───────────────────────────────────────────────────────────────
   /**
-   * One action per command, shared by both delivery paths.
+   * One action per command, reachable from one place.
    *
    * `available()` answers whether the command can run right now and returns the
    * locale key to show when it cannot; `run()` performs it. The registry's
-   * `resolve` turns the first into a `blocked` resolution, and self-delivery
-   * turns it into a notice — the same judgement, expressed the way each path
-   * needs.
+   * `resolve` turns the first into a `blocked` resolution and calls the second,
+   * so the command's own row in DSH's shortcut reference shows why it cannot
+   * run rather than failing silently.
    *
    * @type {Map<string, {available: () => string|undefined, run: () => void}>}
    */
@@ -453,107 +453,6 @@ export function apply(ctx) {
     }
   }
 
-  /**
-   * Test whether a combination is free.
-   *
-   * @param id - The command asking; its own row never conflicts with itself.
-   * @param binding - A normalized binding.
-   * @returns Whether no other command holds the combination.
-   */
-  const isFree = (id, binding) => describe(binding).conflicts.filter((value) => value !== id).length === 0
-
-  /**
-   * Clear a command's registry override.
-   *
-   * Used before handing a command to self-delivery, so the two paths can never
-   * hold the same action at once.
-   *
-   * @param id - Command id.
-   * @returns Nothing.
-   */
-  const clearRegistryBinding = async (id) => {
-    const row = catalogById().get(id)
-    if (row?.modified !== true) return
-    const snapshot = ctx.shortcuts.config.getSnapshot()
-    if (snapshot.status !== 'ready') return
-    try {
-      await ctx.shortcuts.edit({ type: 'reset', id }, snapshot.revision)
-    } catch (error) {
-      warn(`could not clear the registry binding for "${id}"`, error)
-    }
-  }
-
-  // ── Self-delivery ─────────────────────────────────────────────────────────
-  /**
-   * Build the delivery table from the current catalog and preferences.
-   *
-   * A command is delivered here only when the registry holds no binding for it,
-   * the combination is legal in a desktop window, and no other command claims
-   * it. Anything else is the registry's business.
-   *
-   * @returns The table.
-   */
-  const computeDeliveryTable = () => {
-    if (shell.selfDelivery !== true) return new Map()
-    const rows = catalogById()
-    const bindings = prefs.getSnapshot().bindings
-    const entries = []
-    for (const id of DEFAULTED_COMMANDS) {
-      if (rows.get(id)?.binding !== null && rows.get(id)?.binding !== undefined) continue
-      const binding = fallbackBinding(id, bindings, shell.platform)
-      if (binding === null) continue
-      // `hijackIssue` is the plugin's own gate, and it is stricter than the
-      // registry's Desktop verdict on purpose: a combination the browser needs
-      // (Ctrl+C, Ctrl+V, …) is left to the browser even though a Desktop service
-      // would have accepted it. See its doc.
-      if (hijackIssue(binding, shell.platform) !== null) continue
-      if (!isFree(id, binding)) continue
-      entries.push({ id, binding, regions: REGIONS, modals: [] })
-    }
-    return buildDeliveryTable(entries)
-  }
-
-  /**
-   * The delivery table, rebuilt only when its inputs change.
-   *
-   * The listener runs on every keydown, so recomputing there would mean five
-   * `describeBinding` calls per keystroke — each of which walks the whole
-   * catalog. The cache is keyed on the two observables that feed the table, and
-   * both publish a fresh object on change, so identity is enough.
-   *
-   * @type {{catalog: unknown, bindings: unknown, table: Map}|undefined}
-   */
-  let deliveryCache
-
-  /**
-   * Read the delivery table, recomputing it when the catalog or preferences moved.
-   *
-   * @returns The table.
-   */
-  const deliveryTable = () => {
-    if (shell.selfDelivery !== true) return new Map()
-    const catalog = ctx.shortcuts?.catalog?.getSnapshot?.()
-    const bindings = prefs.getSnapshot().bindings
-    if (deliveryCache !== undefined && deliveryCache.catalog === catalog && deliveryCache.bindings === bindings) {
-      return deliveryCache.table
-    }
-    const table = computeDeliveryTable()
-    deliveryCache = { catalog, bindings, table }
-    return table
-  }
-
-  ctx.effect(
-    () =>
-      installDelivery(
-        ctx.shortcuts,
-        deliveryTable,
-        (id) => {
-          runAction(id)
-        }
-      ),
-    'keyboard-shortcut: self-delivered shortcuts'
-  )
-
   // ── Prompt navigation ─────────────────────────────────────────────────────
   // Page Up and Page Down carry no modifier and cannot be published as fixed
   // actions (see NAV_KEYS), so there is nothing to register: the keys are read
@@ -603,12 +502,11 @@ export function apply(ctx) {
   const service = createService({
     ctx,
     prefs,
-    shell,
+    platform,
     t,
     warn,
     catalogById,
-    describe,
-    clearRegistryBinding
+    describe
   })
 
   ctx.slots.inject('settings.section', () =>
@@ -625,16 +523,13 @@ export function apply(ctx) {
   )
 
   // ── Navigation glyph ──────────────────────────────────────────────────────
-  if (doc !== undefined) {
-    ctx.effect(
-      () =>
-        installNavIcon(
-          { id: SECTION_ID, label: sectionLabel, renderSvg: () => keyboardIconSvg() },
-          () => sectionIndex(ctx, 'settings.section', SECTION_ID)
-        ),
-      'keyboard-shortcut: settings navigation icon'
-    )
-  }
+  // The Settings shell declares `settings.section.icon` as an inline list slot
+  // and renders it in each row's icon container, falling back to its own gear
+  // for a section id it does not know. Registering here is the supported way to
+  // give the row its glyph; no DOM patching is involved.
+  ctx.slots.inject('settings.section.icon', () =>
+    ctx.slots.register({ name: 'settings.section.icon', id: SECTION_ID }, KeyboardIcon)
+  )
 
   // ── Ctrl+/ ────────────────────────────────────────────────────────────────
   let wanted = prefs.getSnapshot().takeOverShortcutKey === true
@@ -677,64 +572,52 @@ export function apply(ctx) {
 }
 
 /**
- * Decide where a recorded combination should be stored.
- *
- * Extracted from the save path because it is the plugin's central judgement and
- * the source of both reported defects: the wrong answer here is what made
- * recording a shortcut report "the application did not accept the change".
- *
- * @param options - The candidate and the facts the decision needs.
- * @param options.binding - A normalized binding.
- * @param options.platform - `windows`, `macos`, or `linux`.
- * @param options.selfDelivery - Whether this window needs the plugin's own
- * delivery (see `shell.js`).
- * @param options.registryIssue - The registry's verdict: `null` when it would
- * accept the combination.
- * @param options.conflicts - Commands already holding the combination, this one
- * excluded.
- * @returns `{target: 'registry'}` when the registry should store it,
- * `{target: 'plugin'}` when the plugin must, or `{target: 'refused', issue}`.
- */
-export function decideStorage(options) {
-  const { binding, platform, selfDelivery, registryIssue, conflicts } = options
-  if (binding === null || binding === undefined) return { target: 'refused', issue: 'modifier-required' }
-  if (binding.modifiers.length === 0) return { target: 'refused', issue: 'modifier-required' }
-  // A conflict is a conflict wherever the binding is stored: the registry's
-  // conflict list is a property of the combination, not of its owner.
-  if (Array.isArray(conflicts) && conflicts.length > 0) {
-    return { target: 'refused', issue: 'conflict', conflicts }
-  }
-  if (registryIssue === null || registryIssue === undefined) return { target: 'registry' }
-  // The registry refuses it. That is only a misclassification when this plugin
-  // may take the combination at all. `hijackIssue` is the gate, and it is
-  // stricter than the registry's Desktop verdict because this plugin reads raw
-  // DOM events in a document where the browser owns copy, paste, undo, and
-  // select-all. See `shell.js`.
-  if (selfDelivery !== true) return { target: 'refused', issue: registryIssue }
-  const blocked = hijackIssue(binding, platform)
-  if (blocked !== null) return { target: 'refused', issue: blocked }
-  return { target: 'plugin' }
-}
-
-/**
  * Build the faces the settings page renders from.
  *
- * ## Why the page no longer reads the catalog directly
+ * ## Why the page goes through a service rather than reading the catalog
  *
- * A catalog row reports the *registry's* binding, which is empty for every
- * command this window cannot store — the case this plugin exists to work
- * around. The page therefore renders an effective row per owned command: the
- * registry's binding when there is one, the plugin's own when there is not, and
- * a `source` telling the two apart. Foreign rows still come straight from the
- * catalog, because they are not this plugin's to describe differently.
+ * The page needs three things the raw catalog does not give it: the two page
+ * keys, which have no catalog row at all (see `NAV_KEYS`), the refusal
+ * classification of a save, and the list of commands this plugin may edit. The
+ * service is that seam, and it keeps the component free of registry calls.
  *
  * @param deps - The plugin's shared faces: `ctx`, the preference store, the
- * shell classification, the locale reader, a warning reporter, and the three
- * catalog helpers (`catalogById`, `describe`, `clearRegistryBinding`).
+ * device profile, the locale reader, a warning reporter, and the two catalog
+ * helpers (`catalogById`, `describe`).
  * @returns The service object consumed by `createSettingsPage`.
  */
 export function createService(deps) {
-  const { ctx, prefs, shell, t, warn, catalogById, describe, clearRegistryBinding } = deps
+  const { ctx, prefs, platform, t, warn, catalogById, describe } = deps
+
+  /**
+   * Apply one registry edit, retrying a stale revision.
+   *
+   * `ShortcutPersistence` validates the revision it was handed and answers
+   * `stale` when another writer moved the document first. Since DSH 0.3.0 the
+   * registry re-syncs its definitions whenever any command registers, so another
+   * plugin activating between this page reading a revision and writing it is
+   * ordinary rather than rare. A stale write changed nothing, so retrying is
+   * safe; a non-stale answer is returned as it came.
+   *
+   * @param edit - The `set` or `reset` operation.
+   * @returns The registry's result, or `{status: 'stale'}` when every attempt
+   * lost the race.
+   */
+  const writeEdit = async (edit) => {
+    for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
+      const snapshot = ctx.shortcuts.config.getSnapshot()
+      if (snapshot.status === 'loading') {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 50)
+        })
+        continue
+      }
+      if (snapshot.status === 'unreadable') return { status: 'unreadable' }
+      const result = await ctx.shortcuts.edit(edit, snapshot.revision)
+      if (result.status !== 'stale') return result
+    }
+    return { status: 'stale' }
+  }
 
   /**
    * Describe one owned command as the page should show it.
@@ -743,35 +626,21 @@ export function createService(deps) {
    * @returns The row.
    */
   const ownedRow = (id) => {
-    const rows = catalogById()
-    const row = rows.get(id)
-    const bindings = prefs.getSnapshot().bindings
-    const registryBound = row?.binding !== null && row?.binding !== undefined
-    const binding = registryBound ? row.binding : fallbackBinding(id, bindings, shell.platform)
-    const keys = registryBound ? row.keys : presentKeys(binding, shell.platform)
-    const modified = registryBound
-      ? row.modified === true
-      : hasOverride(bindings, id)
+    const row = catalogById().get(id)
     return {
       id,
       label: row?.label ?? (() => id),
-      binding: binding ?? null,
-      keys: keys ?? [],
-      modified,
-      // The registry's own issue only describes the registry's binding; a
-      // self-delivered combination is legal by construction.
-      issue: registryBound ? (row.issue ?? null) : null,
-      conflicts: registryBound ? (row.conflicts ?? []) : [],
-      source: registryBound ? 'registry' : binding === null ? 'unbound' : 'plugin'
+      binding: row?.binding ?? null,
+      keys: row?.keys ?? [],
+      modified: row?.modified === true,
+      issue: row?.issue ?? null,
+      conflicts: row?.conflicts ?? []
     }
   }
 
   return {
     /** Command ids editable from the page. */
     ownedCommandIds: new Set(OWNED_COMMANDS),
-
-    /** Whether this window needs the plugin's own delivery. */
-    selfDelivery: shell.selfDelivery === true,
 
     /**
      * Fixed keys this plugin handles outside the shortcut registry.
@@ -824,17 +693,11 @@ export function createService(deps) {
     /**
      * Persist one binding change.
      *
-     * Three outcomes, and the order matters:
-     *
-     * 1. a combination the registry accepts is written there, so the
-     *    application's own shortcut reference lists it and other plugins can
-     *    see the row;
-     * 2. a combination the registry refuses *only* because this window is
-     *    classified as a browser is stored in this plugin's preference document
-     *    and delivered from the raw input stream;
-     * 3. anything else is refused, and the reason is returned so the page can
-     *    say what happened instead of "the application did not accept the
-     *    change".
+     * The registry is the only writer, so there are two outcomes: it takes the
+     * combination, or it refuses it and the page reports the classification
+     * instead of one generic sentence. A conflict is checked first because
+     * "another command already holds this" is the actionable answer, and it is
+     * a property of the combination rather than of its owner.
      *
      * @param id - Command id.
      * @param binding - The new binding, or the string `'reset'`.
@@ -845,48 +708,29 @@ export function createService(deps) {
       if (!OWNED_COMMANDS.includes(id)) return { status: 'not-owned' }
 
       if (binding === 'reset') {
-        prefs.setBinding(id, 'reset')
-        const snapshot = ctx.shortcuts.config.getSnapshot()
-        if (snapshot.status === 'unreadable') return { status: 'unreadable' }
-        if (catalogById().get(id)?.modified === true) {
-          const result = await ctx.shortcuts.edit({ type: 'reset', id }, snapshot.revision)
-          if (result.status !== 'saved') return { status: result.status }
-        }
+        // Nothing to reset when the command still holds its declared default.
+        if (catalogById().get(id)?.modified !== true) return { status: 'saved' }
+        const result = await writeEdit({ type: 'reset', id })
+        if (result.status !== 'saved') return { status: result.status }
         return { status: 'saved' }
       }
 
-      const candidate = normalizeBinding(binding, shell.platform)
+      const candidate = normalizeBinding(binding, platform)
       if (candidate === null) return { status: 'refused', issue: 'modifier-required' }
+      // The recorder refuses a bare key before it gets here; the service refuses
+      // it too, so a caller that bypasses the page cannot store a combination
+      // that would fire while the user is typing.
+      if (candidate.modifiers.length === 0) return { status: 'refused', issue: 'modifier-required' }
 
       const described = describe(candidate)
-      const decision = decideStorage({
-        binding: candidate,
-        platform: shell.platform,
-        selfDelivery: shell.selfDelivery,
-        registryIssue: described.issue,
-        conflicts: described.conflicts.filter((value) => value !== id)
-      })
-      if (decision.target === 'refused') {
-        return { status: 'refused', issue: decision.issue, conflicts: decision.conflicts }
-      }
+      const conflicts = described.conflicts.filter((value) => value !== id)
+      if (conflicts.length > 0) return { status: 'refused', issue: 'conflict', conflicts }
+      if (described.issue !== null) return { status: 'refused', issue: described.issue }
 
-      if (decision.target === 'registry') {
-        const snapshot = ctx.shortcuts.config.getSnapshot()
-        if (snapshot.status === 'unreadable') return { status: 'unreadable' }
-        // The registry takes it, so the plugin must stop delivering its own:
-        // otherwise one press would run the action twice.
-        prefs.setBinding(id, 'reset')
-        const result = await ctx.shortcuts.edit({ type: 'set', id, binding: candidate }, snapshot.revision)
-        if (result.status !== 'saved') {
-          return { status: result.status, issue: result.issue ?? undefined, conflicts: result.conflicts }
-        }
-        return { status: 'saved' }
+      const result = await writeEdit({ type: 'set', id, binding: candidate })
+      if (result.status !== 'saved') {
+        return { status: result.status, issue: result.issue ?? undefined, conflicts: result.conflicts }
       }
-
-      // Clear any registry binding first, for the same reason in reverse: a
-      // command must never be live on both paths at once.
-      await clearRegistryBinding(id)
-      prefs.setBinding(id, candidate)
       return { status: 'saved' }
     },
 

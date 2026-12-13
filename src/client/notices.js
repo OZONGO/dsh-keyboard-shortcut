@@ -26,9 +26,13 @@
  */
 
 import { createElement as h, useEffect, useSyncExternalStore } from 'react'
+import { retainStylesheet } from './styles.js'
 
 /** Style tag identity. */
 const STYLE_TAG = 'dsh-keyboard-shortcut/notices.css'
+
+/** Source path recorded on the style element, following DSH's own convention. */
+const STYLE_PATH = 'src/client/notices.js'
 
 /** Class names. */
 const CSS = {
@@ -42,21 +46,6 @@ const STYLESHEET = `
 @keyframes dshKbdToastIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.${CSS.toast}{animation:none}}
 `
-
-/**
- * Inject the notice stylesheet once per document.
- *
- * @param doc - Owning document.
- * @returns Nothing.
- */
-function injectStyles(doc) {
-  if (doc.querySelector(`style[data-plugin-css="${STYLE_TAG}"]`) !== null) return
-  const tag = doc.createElement('style')
-  tag.dataset.plugin = 'dsh-keyboard-shortcut'
-  tag.dataset.pluginCss = STYLE_TAG
-  tag.textContent = STYLESHEET
-  doc.head.appendChild(tag)
-}
 
 /** How long a notice stays on screen, in milliseconds. */
 const VISIBLE_MS = 2200
@@ -135,7 +124,8 @@ export function createNoticeOverlay(notices) {
     const notice = useSyncExternalStore(notices.subscribe, notices.get)
 
     useEffect(() => {
-      if (typeof document !== 'undefined') injectStyles(document)
+      if (typeof document === 'undefined') return undefined
+      return retainStylesheet(document, STYLE_TAG, STYLESHEET, STYLE_PATH)
     }, [])
 
     if (notice === undefined) return null
