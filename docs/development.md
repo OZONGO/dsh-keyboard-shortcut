@@ -37,7 +37,7 @@ src/client/
   notices.js             the transient feedback surface
   open-settings.js       opens the page, and owns the Ctrl+/ takeover
   permission-cycle.js    permission-mode cycling
-  effort-step.js         reasoning-effort stepping
+  effort-step.js         reasoning-effort stepping and cycling
   prompt-nav.js          previous/next input
   composer-keys.js       the Enter-gesture remap
   platform.js            the device profile a binding is presented against
@@ -102,7 +102,7 @@ node --test test/prefs.test.mjs   # one file
 | `locales.test.mjs` | Key-set and placeholder parity between languages |
 | `manifest.test.mjs` | Every packaging fact the kernel validates, plus the `engines.dsh` range |
 | `activation.test.mjs` | That `apply` survives a context carrying only its declared services, and that the slots and commands are registered |
-| `effort-step.test.mjs` | Stepping the reasoning level, clamping at both ends, and the refused cases |
+| `effort-step.test.mjs` | Stepping and cycling the reasoning level, clamping, hidden choices, and the refused cases |
 | `permission-cycle.test.mjs` | Reading, advancing, and wrapping the permission catalog |
 | `open-settings.test.mjs` | The `Ctrl+/` reconciliation matrix |
 | `settings-page.test.mjs` | The page's rendered markup through `react-dom/server`, its refusal messages, and its stylesheet lifetime |

@@ -302,6 +302,7 @@ describe('client half activation', () => {
       'keyboard-shortcut.cycle-permission',
       'keyboard-shortcut.effort-up',
       'keyboard-shortcut.effort-down',
+      'keyboard-shortcut.effort-cycle',
       'keyboard-shortcut.status-page',
       'keyboard-shortcut.toggle-todos'
     ]) {

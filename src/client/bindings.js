@@ -64,6 +64,11 @@ export const DEFAULT_BINDINGS = {
     'desktop:macos': { code: 'Digit2', modifiers: ['control'] },
     'desktop:linux': { code: 'Digit2', modifiers: ['control'] }
   },
+  'keyboard-shortcut.effort-cycle': {
+    'desktop:windows': { code: 'Slash', modifiers: ['control', 'shift'] },
+    'desktop:macos': { code: 'Slash', modifiers: ['meta', 'shift'] },
+    'desktop:linux': { code: 'Slash', modifiers: ['control', 'shift'] }
+  },
   'keyboard-shortcut.status-page': {
     'desktop:windows': { code: 'KeyA', modifiers: ['alt'] },
     'desktop:macos': { code: 'KeyA', modifiers: ['alt'] },

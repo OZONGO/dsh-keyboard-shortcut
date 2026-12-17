@@ -475,6 +475,10 @@ describe('the plugin against a 0.3.0 registry', () => {
     })
     assert.deepEqual(rows.get('keyboard-shortcut.effort-down').binding, { code: 'Digit1', modifiers: ['control'] })
     assert.deepEqual(rows.get('keyboard-shortcut.effort-up').binding, { code: 'Digit2', modifiers: ['control'] })
+    assert.deepEqual(rows.get('keyboard-shortcut.effort-cycle').binding, {
+      code: 'Slash',
+      modifiers: ['control', 'shift']
+    })
     assert.deepEqual(rows.get('keyboard-shortcut.status-page').binding, { code: 'KeyA', modifiers: ['alt'] })
     assert.deepEqual(rows.get('keyboard-shortcut.toggle-todos').binding, { code: 'KeyL', modifiers: ['control'] })
     // `keyboard-shortcut.open` has no default: the built-in `shortcuts.open`
