@@ -11,12 +11,13 @@ underlying capability is missing.
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | `keyboard-shortcut.cycle-permission` | Cycle to the next permission mode | `desktop:windows`, `desktop:macos` |
 | <kbd>Ctrl</kbd>+<kbd>1</kbd> | `keyboard-shortcut.effort-down` | Lower the reasoning effort one level | `desktop:*` |
 | <kbd>Ctrl</kbd>+<kbd>2</kbd> | `keyboard-shortcut.effort-up` | Raise the reasoning effort one level | `desktop:*` |
+| <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>/</kbd> | `keyboard-shortcut.effort-cycle` | Cycle through the offered reasoning effort levels | `desktop:*` |
 | <kbd>Alt</kbd>+<kbd>A</kbd> | `keyboard-shortcut.status-page` | Open the DeepSeek status page in the sidebar browser | `desktop:*` |
 | <kbd>Ctrl</kbd>+<kbd>L</kbd> | `keyboard-shortcut.toggle-todos` | Expand or collapse the task list | `desktop:*` |
 | <kbd>PgUp</kbd> | — | Go to the previous input | All |
 | <kbd>PgDn</kbd> | — | Go to the next input | All |
 
-All six commands are rebindable. The two page keys have no command id at all:
+All seven commands are rebindable. The two page keys have no command id at all:
 they are read by the plugin rather than registered, so they appear on the
 settings page as read-only rows. The reason is covered under
 [Why the page keys have no binding](#why-the-page-keys-have-no-binding).
@@ -58,6 +59,10 @@ The two Desktop profiles short-circuit the reservation check, which is why
 <kbd>Ctrl</kbd>+<kbd>Q</kbd> is declared for those two only. An omitted profile
 is simply unbound, so the command still exists everywhere and can be assigned by
 hand; it just ships without a default where the combination cannot work.
+
+<kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>/</kbd> is declared for all
+three Desktop profiles as a plugin convention; Web windows ship it unbound and
+can assign it by hand.
 
 For macOS the modifier is written literally as `control` rather than as
 `primary`, so the shortcut is <kbd>Ctrl</kbd>+<kbd>Q</kbd> and not
@@ -112,6 +117,24 @@ Moves one level along the model's advertised escalation ladder.
 - A model that advertises no levels reports that instead.
 - An unknown current level is treated as sitting before the first one, so the
   first press establishes a concrete level.
+
+### `keyboard-shortcut.effort-cycle` — cycle the reasoning effort
+
+Advances to the next choice the composer's effort picker offers, wrapping from
+the last choice to the first.
+
+- **Blocked** with "No session is open." when no session is bound, and for an
+  addressed subagent session whose selection belongs to its parent.
+- Shows a notice naming the new level on success.
+- Follows the picker's choice list: for `deepseek-account` and
+  `deepseek-official` it skips `off` unless `off` is the model's default, and a
+  model with no `defaultEffort` includes the provider-default choice before its
+  first level.
+- A model with fewer than two choices is left unchanged. An unknown current
+  level starts at the first offered choice.
+- A rapid second press advances from the directory's pending selection, not the
+  previous durable level.
+- The `.effort-up` and `.effort-down` commands still clamp at both ends.
 
 ### `keyboard-shortcut.status-page` — open the DeepSeek status page
 

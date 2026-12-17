@@ -252,6 +252,18 @@ wrap would silently turn reasoning *off* when the user asked for more. An unknow
 or absent current level is treated as sitting before the first one, so the first
 press both establishes a concrete level and moves in the pressed direction.
 
+**Opt-in cycling.** `keyboard-shortcut.effort-cycle` is the deliberate exception:
+it wraps over the same ordered choices the composer's effort picker offers. For
+`deepseek-account` and `deepseek-official` it omits `off` unless that is the
+model's default, matching `ModelSelect.tsx`'s `OFF_HIDDEN_PROVIDERS`; a model
+without `defaultEffort` includes the provider-default choice, which selects
+without a `reasoningEffort`. A model with fewer than two choices is left alone.
+Rapid presses read the directory's `pending` selection so they advance from the
+request in flight. A new Session can already show the catalog default in the
+composer before it has written a `modelSelection` projection, so the cycle also
+reads the directory's `current` selection for that first press. The step
+commands keep the clamping behaviour above.
+
 **Absent interface.** `modelDirectories` is read through `ctx.get`, and the
 command reports "unavailable" when it is absent or when the session is an
 addressed subagent (whose selection belongs to its parent).

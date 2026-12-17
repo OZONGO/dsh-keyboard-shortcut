@@ -16,7 +16,7 @@
  * | Keyboard Shortcuts page | `settings.section` |
  * | Keyboard glyph on its navigation row | `settings.section.icon` |
  * | Transient action feedback | `shell.overlay` |
- * | Five application commands | `ctx.shortcuts.register` |
+ * | Six application commands | `ctx.shortcuts.register` |
  * | Previous/next input | `observeFixedInput` only — see `NAV_KEYS` |
  * | Composer Enter remap | capture-phase `keydown`, see `composer-keys.js` |
  *
@@ -63,7 +63,7 @@ import { createPrefs } from './prefs.js'
 import { createNotices, createNoticeOverlay } from './notices.js'
 import { installComposerKeys } from './composer-keys.js'
 import { createPermissionCatalog, cyclePermissionMode, permissionLabel } from './permission-cycle.js'
-import { stepEffort } from './effort-step.js'
+import { cycleEffort, stepEffort } from './effort-step.js'
 import { navigateInput } from './prompt-nav.js'
 import { openStatusPage } from './status-page.js'
 import { toggleTodoList } from './todo-toggle.js'
@@ -268,13 +268,14 @@ export function apply(ctx) {
   })
 
   /**
-   * Build the reasoning-effort action.
+   * Build a reasoning-effort action.
    *
-   * @param delta - `+1` for more effort, `-1` for less.
+   * @param change - Performs the change for a session id and resolves to the
+   * applied level's name, or `undefined` when the provider default was restored.
    * @param toastKey - Locale key for the success notice.
    * @returns The action.
    */
-  const effortAction = (delta, toastKey) => ({
+  const effortAction = (change, toastKey) => ({
     available: () => {
       const sessionId = currentSessionId()
       const sessions = ctx.get('sessions')
@@ -288,9 +289,9 @@ export function apply(ctx) {
     run: () => {
       const sessionId = currentSessionId()
       if (sessionId === undefined) return
-      void stepEffort(ctx, sessionId, delta).then(
+      void change(sessionId).then(
         (name) => {
-          notices.show(t(toastKey, { name }))
+          notices.show(t(toastKey, { name: name ?? t('toast.effortDefault') }))
         },
         (error) => {
           report(error, 'toast.effortUnavailable')
@@ -299,8 +300,9 @@ export function apply(ctx) {
     }
   })
 
-  actions.set('keyboard-shortcut.effort-down', effortAction(-1, 'toast.effortDown'))
-  actions.set('keyboard-shortcut.effort-up', effortAction(1, 'toast.effortUp'))
+  actions.set('keyboard-shortcut.effort-down', effortAction((id) => stepEffort(ctx, id, -1), 'toast.effortDown'))
+  actions.set('keyboard-shortcut.effort-up', effortAction((id) => stepEffort(ctx, id, 1), 'toast.effortUp'))
+  actions.set('keyboard-shortcut.effort-cycle', effortAction((id) => cycleEffort(ctx, id), 'toast.effortCycle'))
 
   actions.set('keyboard-shortcut.status-page', {
     // `sidebarRight` is a reflect-provided service, not an injected one: it is
@@ -419,6 +421,13 @@ export function apply(ctx) {
   )
   register(command('keyboard-shortcut.effort-down', 'command.effortDown', ['reasoning effort', 'thinking level']))
   register(command('keyboard-shortcut.effort-up', 'command.effortUp', ['reasoning effort', 'thinking level']))
+  register(
+    command('keyboard-shortcut.effort-cycle', 'command.effortCycle', [
+      'reasoning effort',
+      'thinking mode',
+      'thinking level'
+    ])
+  )
   register(command('keyboard-shortcut.status-page', 'command.statusPage', ['status', 'deepseek status', 'service status']))
   register(command('keyboard-shortcut.toggle-todos', 'command.toggleTodos', ['todo', 'task list', 'checklist']))
 

@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **An opt-in reasoning-effort cycling shortcut
+  (<kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>/</kbd>).** Adds
+  `keyboard-shortcut.effort-cycle`, bound for all three Desktop profiles. It
+  advances through the ordered choices the composer's effort picker offers and
+  wraps at the end, while the single-step commands keep clamping. It skips `off`
+  on DeepSeek's own providers unless that is the model default, includes the
+  provider-default choice when the model has no default, and does nothing for a
+  model with fewer than two choices.
+
 ## [0.3.0] - 2026-12-13
 
 DSH 0.3.0 marks its Desktop document and provides the native keyboard bridge, so

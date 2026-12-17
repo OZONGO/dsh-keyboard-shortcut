@@ -24,10 +24,10 @@ import { readPlatform } from '../src/client/platform.js'
  * The registry's patterned key codes.
  *
  * Transcribed from `@deepseek-ai/dsh-client-shortcuts`: every declared code is
- * either one of these patterns or one of the fixed named keys, and the named set
- * contains no key this plugin declares.
+ * either one of these patterns or one of the fixed named keys. This plugin uses
+ * one named key, `Slash`, for its cycle shortcut.
  */
-const PATTERNED_CODE = /^(Key[A-Z]|Digit[0-9]|F([1-9]|1[0-9]|2[0-4]))$/u
+const PATTERNED_CODE = /^(Key[A-Z]|Digit[0-9]|F([1-9]|1[0-9]|2[0-4])|Slash)$/u
 
 describe('readPlatform', () => {
   it('resolves the profiles the registry resolves', () => {

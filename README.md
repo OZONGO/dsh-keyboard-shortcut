@@ -1,14 +1,14 @@
 # dsh-keyboard-shortcut
 
 A Keyboard Shortcuts settings page for DeepSeek Harness (DSH), with permission-mode
-cycling, reasoning-effort stepping, prompt navigation, a status-page shortcut, a
+cycling, reasoning-effort stepping and cycling, prompt navigation, a status-page shortcut, a
 task-list toggle, and an optional composer key remap.
 
 [中文文档](README.zh-CN.md)
 
 ## Overview
 
-`dsh-keyboard-shortcut` adds one page to DSH's Settings panel and eight shortcuts
+`dsh-keyboard-shortcut` adds one page to DSH's Settings panel and nine shortcuts
 to the application. The page lists every binding in the running application,
 lets you change the ones this plugin owns, and carries a switch for remapping the
 composer's Enter keys.
@@ -66,6 +66,7 @@ sections:
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | Cycle to the next permission mode | Desktop Windows, macOS |
 | <kbd>Ctrl</kbd>+<kbd>1</kbd> | Lower the reasoning effort one level | Desktop |
 | <kbd>Ctrl</kbd>+<kbd>2</kbd> | Raise the reasoning effort one level | Desktop |
+| <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>/</kbd> | Cycle through the offered reasoning effort levels | Desktop |
 | <kbd>Alt</kbd>+<kbd>A</kbd> | Open the DeepSeek status page in the sidebar browser | Desktop |
 | <kbd>Ctrl</kbd>+<kbd>L</kbd> | Expand or collapse the task list | Desktop |
 | <kbd>PgUp</kbd> | Go to the previous input | All (fixed) |
@@ -77,6 +78,12 @@ default binding. This plugin claims it through the shortcut preference layer, so
 the reference dialog moves off that key and stays reachable from **Settings →
 General → Edit shortcuts**. Turning the switch off restores the original
 binding.
+
+<kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>/</kbd> cycles through the
+same ordered choices the composer's effort menu offers and wraps from the last
+to the first. On DeepSeek's own providers it skips `off` unless that is the
+model's default, matching the menu; a model with fewer than two choices is left
+unchanged. The single-step keys still clamp at both ends.
 
 ### Input optimisation
 
@@ -117,14 +124,14 @@ built-in picker runs. It performs no filesystem access and no network requests.
 
 ## Known limitations
 
-- **Cycle, effort, status-page and task-list shortcuts are Desktop-only by
-  default.** DSH reserves <kbd>Ctrl</kbd>+<kbd>Q</kbd> outside Desktop Windows
+- **Permission, reasoning-effort, status-page and task-list shortcuts are
+  Desktop-only by default.** DSH reserves <kbd>Ctrl</kbd>+<kbd>Q</kbd> outside Desktop Windows
   and macOS, and browsers claim <kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>Ctrl</kbd>+<kbd>8</kbd>
   for tab switching. <kbd>Alt</kbd>+<kbd>A</kbd> and <kbd>Ctrl</kbd>+<kbd>L</kbd>
   are not admitted by the browser allowlist at all — a single non-primary
   modifier is refused, and both keys are spoken for. DSH validates a default
   against all six device profiles at registration, so declaring one of these for
-  Web would take the whole command down. All five commands exist in a Web window
+  Web would take the whole command down. All six commands exist in a Web window
   and can be bound by hand; they simply ship unbound there.
 - **The status-page shortcut reuses a page, not a tab.** The sidebar browser
   registers itself as a tab type that may appear more than once, so opening it
