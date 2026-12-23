@@ -91,12 +91,27 @@ section's owner props, whose only member is `close`.
 than replacing one. The page renders in the panel's content column, so it
 inherits the shell's scrolling, geometry, and background.
 
-**Styling.** The page reuses the shipped General-settings row rhythm — a 52px
-minimum row, 12px block padding, a hairline `--dsw-alias-border-l2` divider, and
-a right-aligned control — and reads every colour from the theme tokens
-(`--dsw-alias-label-primary`, `--dsw-alias-label-tertiary`,
-`--dsw-alias-bg-module-platform`, `--dsw-alias-interactive-bg-hover`). It
-therefore follows light, dark, and any skin without plugin-specific overrides.
+**Styling.** The page follows the shipped General-settings skeleton: an 18px
+page title, 13px group headings, and one rounded card per group
+(`--dsw-alias-settings-card-stroke`, `--dsw-alias-settings-card-fill`,
+`--dsw-radius-xl`) with a hairline `--dsw-alias-border-l2` divider between rows.
+It reads every colour from the theme tokens, so it follows light, dark, and any
+skin without plugin-specific overrides.
+
+**Search, disclosure and feedback.** The read-only application-shortcut
+reference is long and starts collapsed behind a disclosure button carrying its
+count. A search field above the sections filters all three lists (owned, fixed,
+reference) by label, presented keys, aliases and command id, and opens the
+reference while a query is active so a match cannot stay hidden. A command with
+no default on this device is explained by a note above the list; the header
+carries the customised count. The whole row is a button for pointer users (the
+visible Change label is its caption), the recorder shows the record hint, moves
+focus to Cancel and returns focus to the row when it closes, and save feedback
+is rendered in the row that changed rather than at the bottom of the page.
+Conflicts name the holding command's catalog label, and both refusal shapes —
+`status: 'conflict'` from persistence and
+`{status: 'refused', issue: 'conflict'}` from the page's pre-check — produce the
+same sentence.
 
 **Conflict hints.** A row that holds a combination another command also holds
 warns about it. The page asks the shortcut service to describe the binding

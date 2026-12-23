@@ -655,16 +655,16 @@ export function createService(deps) {
       NAV_KEYS.map((key) => ({
         id: key.id,
         label: t(key.labelKey),
-        keys: [key.cap],
-        hint: t('row.fixedHint')
+        keys: [key.cap]
       })),
 
     /**
      * The effective rows for the commands this plugin owns.
      *
-     * @returns One row per owned command, in id order.
+     * @returns One row per owned command, in the plugin's declared order (the
+     * open-settings command first, then the shortcuts it was built around).
      */
-    ownedRows: () => OWNED_COMMANDS.map(ownedRow).sort((left, right) => left.id.localeCompare(right.id)),
+    ownedRows: () => OWNED_COMMANDS.map(ownedRow),
 
     /**
      * The rows owned by other plugins and by DSH itself.
@@ -700,7 +700,8 @@ export function createService(deps) {
      * a property of the combination rather than of its owner.
      *
      * @param id - Command id.
-     * @param binding - The new binding, or the string `'reset'`.
+     * @param binding - The new binding, the string `'reset'` to restore the
+     * declared default, or the string `'clear'` to leave the command unbound.
      * @returns A classified outcome: `{status: 'saved'}`, or a status with the
      * reason it was refused.
      */
@@ -712,6 +713,19 @@ export function createService(deps) {
         if (catalogById().get(id)?.modified !== true) return { status: 'saved' }
         const result = await writeEdit({ type: 'reset', id })
         if (result.status !== 'saved') return { status: result.status }
+        return { status: 'saved' }
+      }
+
+      if (binding === 'clear') {
+        // Nothing to clear when the command is already unbound; avoid an
+        // empty override that would mark an untouched default as modified.
+        if (catalogById().get(id)?.binding === null || catalogById().get(id)?.binding === undefined) {
+          return { status: 'saved' }
+        }
+        const result = await writeEdit({ type: 'set', id, binding: null })
+        if (result.status !== 'saved') {
+          return { status: result.status, issue: result.issue ?? undefined, conflicts: result.conflicts }
+        }
         return { status: 'saved' }
       }
 

@@ -5,6 +5,54 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`docs/component-api.md`** — an internal Chinese reference for the client
+  components, their props, the settings-page service, and the DSH slot and
+  shortcut contracts they depend on.
+- **A Ctrl+/ takeover switch on the settings page.** `takeOverShortcutKey`
+  existed and was honoured, but had no UI control; it is now a switch under
+  **Input behaviour**, and turning it off restores the built-in Ctrl+/ binding.
+- **A Clear action for a bound command**, and command-specific accessible names
+  on the restore and clear buttons.
+
+### Changed
+
+- **The Keyboard Shortcuts settings page now follows the shipped General
+  settings page.** It opens with a page title, the customised count and a
+  search field; plugin shortcuts come first, then the input switches, then the
+  fixed page keys. Group headings are 13px and each group is a rounded card with
+  hairline row dividers; focus rings and spacing use the shared tokens.
+- **The long read-only Application shortcuts reference is collapsed** behind a
+  counted disclosure and opens when the search field has a query. Search
+  filters all three lists by label, presented key, alias and command id.
+- **Feedback lives in the row that changed.** A save shows **Saved** (2.4s) or
+  the refusal reason next to the command, with `role=status` / `role=alert`;
+  the old status paragraph at the bottom of the page is gone.
+- **The whole row is now the edit button** (the visible Change label is its
+  caption), matching the page copy. Recording shows the press-a-combination /
+  Escape hint, moves focus to Cancel, returns focus to the row when it closes,
+  and ignores Tab and key auto-repeat.
+- **Conflicts are named by command label** (falling back to the id), and both
+  refusal shapes — the page's `refused` + `issue: 'conflict'` and the registry's
+  `conflict` — render the same sentence.
+- **Unbound defaults on the current device are explained** above the plugin
+  list, and empty lists use their own empty-state copy.
+- Unused locale keys (`row.restoreAll`, `row.fixedHint`, `group.*`,
+  `status.saving`, `status.saved`) were removed.
+
+### Fixed
+
+- **A conflict refused by the page's own pre-check showed the generic failure
+  sentence** instead of naming the command that holds the combination:
+  `describeFailure` only recognised `status: 'conflict'`, while `saveBinding`
+  returns `{ status: 'refused', issue: 'conflict', conflicts }`. Both shapes
+  now resolve to the conflict message.
+- **A row whose catalog issue was `unsupported-key` showed no reason**; the
+  hint now covers that issue too.
+
 ## [0.3.0] - 2026-12-13
 
 DSH 0.3.0 marks its Desktop document and provides the native keyboard bridge, so

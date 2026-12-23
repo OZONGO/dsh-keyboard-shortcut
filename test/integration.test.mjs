@@ -584,6 +584,24 @@ describe('the plugin against a 0.3.0 registry', () => {
       'reset must fall back to the declared default'
     )
   })
+
+  it('clears a binding with a null override and treats a second clear as a no-op', async () => {
+    const { face, service } = serviceUnderTest({ runtime: 'desktop', platform: 'windows' })
+    const outcome = await face.saveBinding('keyboard-shortcut.effort-down', 'clear')
+    assert.equal(outcome.status, 'saved')
+    const cleared = service.catalog.getSnapshot().find((row) => row.id === 'keyboard-shortcut.effort-down')
+    assert.equal(cleared.binding, null, 'clear must leave the command unbound')
+    assert.equal(cleared.modified, true, 'the explicit null override is a customisation')
+    assert.deepEqual(service.edits.at(-1), {
+      type: 'set',
+      id: 'keyboard-shortcut.effort-down',
+      binding: null
+    })
+
+    const before = service.edits.length
+    assert.equal((await face.saveBinding('keyboard-shortcut.effort-down', 'clear')).status, 'saved')
+    assert.equal(service.edits.length, before, 'an already-unbound command needs no write')
+  })
 })
 
 describe('the status-page shortcut, end to end', () => {

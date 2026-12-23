@@ -26,7 +26,7 @@ import { describe, it } from 'node:test'
 import { createElement as h } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-import { createSettingsPage, describeFailure, injectStyles } from '../src/client/settings-page.js'
+import { createSettingsPage, describeFailure, injectStyles, matchesQuery } from '../src/client/settings-page.js'
 
 /** The class prefix the page uses for its rows. */
 const ROW = 'dshKbd_row'
@@ -245,12 +245,12 @@ describe('settings page rendering', () => {
 
   it('renders an empty state when no fixed keys are published', () => {
     const markup = render(serviceFor({ owned: [], foreign: [FOREIGN_ROW], fixed: [] }))
-    assert.match(markup, /t:row\.unbound/u)
+    assert.match(markup, /t:section\.empty/u)
   })
 
   it('renders an empty state when no command is published', () => {
     const markup = render(serviceFor({ owned: [], foreign: [] }))
-    assert.match(markup, /t:row\.unbound/u)
+    assert.match(markup, /t:section\.empty/u)
   })
 
   it('renders the preference switch in its off state', () => {
@@ -271,6 +271,90 @@ describe('settings page rendering', () => {
     assert.match(markup, /Increase reasoning effort/u)
     assert.match(markup, /Decrease reasoning effort/u)
     assert.equal(count(markup, 't:row.change'), 2, 'both owned rows must be editable')
+  })
+
+  it('renders the page title and counts only modified rows as customised', () => {
+    const untouched = render(serviceFor())
+    assert.match(untouched, /t:page\.title/u)
+    assert.doesNotMatch(untouched, /t:page\.modified/u)
+
+    const markup = render(serviceFor({ owned: [ownedRow({ modified: true })] }))
+    assert.match(markup, /t:page\.modified\(\{&quot;count&quot;:1\}\)/u)
+  })
+
+  it('renders the search field and matches by label, key, alias and id', () => {
+    const markup = render(serviceFor())
+    assert.match(markup, /role="search"/u)
+    assert.match(markup, /t:search\.placeholder/u)
+    assert.match(markup, /t:search\.label/u)
+
+    const row = ownedRow({
+      id: 'keyboard-shortcut.effort-up',
+      label: () => 'Increase reasoning effort',
+      keys: ['Ctrl', '+', '2'],
+      aliases: ['thinking level']
+    })
+    assert.equal(matchesQuery(row, ''), true)
+    assert.equal(matchesQuery(row, '   '), true)
+    assert.equal(matchesQuery(row, 'EFFORT'), true)
+    assert.equal(matchesQuery(row, 'ctrl 2'), true)
+    assert.equal(matchesQuery(row, 'thinking'), true)
+    assert.equal(matchesQuery(row, 'keyboard-shortcut.effort'), true)
+    assert.equal(matchesQuery(row, 'effort nope'), false)
+  })
+
+  it('keeps the application shortcut reference behind a collapsed disclosure', () => {
+    const markup = render(serviceFor({ foreign: [FOREIGN_ROW] }))
+    assert.match(markup, /aria-expanded="false"/u)
+    assert.match(markup, /t:section\.core\.expand\(\{&quot;count&quot;:1\}\)/u)
+    assert.match(markup, /hidden=""/u, 'the reference card starts hidden')
+    assert.match(markup, /New session/u, 'the hidden card is still rendered for the disclosure')
+  })
+
+  it('renders the Ctrl+/ takeover switch from the preference store', () => {
+    const on = render(serviceFor({ owned: [] }))
+    assert.match(on, /t:input\.takeover\.label/u)
+    assert.match(on, /data-preference="takeOverShortcutKey"[^>]*aria-checked="true"/u)
+
+    const off = render(serviceFor({ owned: [], prefs: { takeOverShortcutKey: false } }))
+    assert.match(off, /data-preference="takeOverShortcutKey"[^>]*aria-checked="false"/u)
+  })
+
+  it('shows the unbound-default note only while some row is unbound by default', () => {
+    const unbound = render(serviceFor({ owned: [ownedRow({ binding: null, keys: [] })] }))
+    assert.match(unbound, /t:section\.plugin\.unboundNote/u)
+    assert.doesNotMatch(render(serviceFor()), /t:section\.plugin\.unboundNote/u)
+  })
+
+  it('names a conflicting command by its catalog label, falling back to its id', () => {
+    const catalog = [{ id: 'session.new', label: 'New session', keys: ['Ctrl', 'N'], aliases: [], binding: null, modified: false, conflicts: [], issue: null }]
+    const markup = render(
+      serviceFor({
+        owned: [ownedRow({ conflicts: ['session.new'] })],
+        catalog,
+        describeBinding: () => ({ keys: [], conflicts: ['session.new'] })
+      })
+    )
+    assert.match(markup, /t:row\.conflict\(\{&quot;ids&quot;:&quot;New session&quot;\}\)/u)
+    assert.doesNotMatch(markup, /&quot;ids&quot;:&quot;session\.new&quot;/u)
+  })
+
+  it('shows an unsupported-key issue on the row', () => {
+    const markup = render(serviceFor({ owned: [ownedRow({ issue: 'unsupported-key' })] }))
+    assert.match(markup, /t:row\.unsupportedKey/u)
+  })
+
+  it('offers Clear for a bound row and a labelled Restore for a modified row', () => {
+    const bound = render(serviceFor())
+    assert.match(bound, />t:row\.remove</u)
+    assert.doesNotMatch(bound, /t:row\.restoreLabel/u)
+
+    const modified = render(serviceFor({ owned: [ownedRow({ modified: true })] }))
+    assert.match(modified, /t:row\.restoreLabel/u)
+    assert.match(modified, />t:row\.remove</u)
+
+    const unbound = render(serviceFor({ owned: [ownedRow({ binding: null, keys: [] })] }))
+    assert.doesNotMatch(unbound, />t:row\.remove</u)
   })
 
 })
@@ -374,5 +458,19 @@ describe('describeFailure', () => {
     assert.equal(describeFailure({ status: 'refused', issue: 'modifier-required' }, t), 't:row.needsModifier')
     assert.equal(describeFailure({ status: 'refused', issue: 'unsupported-key' }, t), 't:row.unsupportedKey')
     assert.equal(describeFailure({ status: 'refused', issue: 'unsupported-browser' }, t), 't:row.unsupported')
+  })
+
+  it('treats a refused conflict from saveBinding as a conflict, not a generic failure', () => {
+    assert.equal(
+      describeFailure({ status: 'refused', issue: 'conflict', conflicts: ['session.new'] }, t),
+      't:row.conflict({"ids":"session.new"})'
+    )
+  })
+
+  it('passes conflict ids through the supplied label resolver', () => {
+    assert.equal(
+      describeFailure({ status: 'conflict', conflicts: ['session.new'] }, t, (id) => 'Name of ' + id),
+      't:row.conflict({"ids":"Name of session.new"})'
+    )
   })
 })

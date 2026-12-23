@@ -261,7 +261,9 @@ Two consequences follow from that, and both are intended:
 - **It is not applied over a user's own choice.** If `shortcuts.open` has already
   been customised, the plugin leaves it alone.
 
-Turning off `takeOverShortcutKey` restores both defaults.
+The **Use Ctrl+/ to open this page** switch under **Input behaviour** on the
+settings page turns the takeover off and restores both defaults (the same
+switch is the `takeOverShortcutKey` preference).
 
 ## Conflicts
 

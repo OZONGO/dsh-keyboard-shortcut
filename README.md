@@ -49,15 +49,24 @@ Plugins** if the profile reloads live.
 **Settings → Keyboard shortcuts** sits directly after General. It has four
 sections:
 
-- **Plugin shortcuts** — the commands this plugin owns, each row editable. Click
-  a row, press a combination, and it saves. Press Escape to cancel.
+- **Plugin shortcuts** — the commands this plugin owns. Click a row (or Change),
+  press a combination, and it saves. A bound command can be cleared, and a
+  customised one can be restored to its default.
+- **Input behaviour** — the two switches described below: the composer Enter
+  remap and the Ctrl+/ takeover.
 - **Input navigation** — the two page-key shortcuts. These have no command id,
   so they are listed read-only rather than being rebindable; the reason is under
   [Known limitations](#known-limitations).
-- **Input optimisation** — the composer key switch described below.
-- **Application shortcuts** — every other registered command, read-only. This is
-  the table that makes a binding conflict comprehensible: when a combination is
-  refused, the row that already owns it is visible right there.
+- **Application shortcuts** — every other registered command, read-only and
+  collapsed by default behind a count. This is the table that makes a binding
+  conflict comprehensible: when a combination is refused, the command that
+  already owns it is named.
+
+A search field above the sections filters all three shortcut lists by command
+name, key and alias; the application reference opens while a query is active.
+The header shows how many shortcuts have been customised, a command with no
+default on this device is explained above the list, and save feedback (saved or
+the refusal reason) appears in the row that changed.
 
 ### Shortcuts
 
@@ -75,8 +84,8 @@ sections:
 <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>/</kbd> is the built-in shortcut reference's
 default binding. This plugin claims it through the shortcut preference layer, so
 the reference dialog moves off that key and stays reachable from **Settings →
-General → Edit shortcuts**. Turning the switch off restores the original
-binding.
+General → Edit shortcuts**. The **Use Ctrl+/ to open this page** switch under
+**Input behaviour** turns the takeover off and restores the original binding.
 
 ### Input optimisation
 
@@ -92,8 +101,9 @@ The switch is off by default.
 
 ## Configuration
 
-The plugin reads two switches from browser storage. The composer switch is
-off by default, the shortcut takeover is on, and both are per device.
+The plugin reads two switches from browser storage; both are editable under
+**Input behaviour** on the settings page. The composer switch is off by
+default, the shortcut takeover is on, and both are per device.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -174,6 +184,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and
 - [docs/design.md](docs/design.md) — architecture and the decisions behind it
 - [docs/shortcuts.md](docs/shortcuts.md) — every binding, its owner, and its
   failure modes
+- [docs/component-api.md](docs/component-api.md) — the client components, their
+  props, and the data contracts they read (Chinese)
 - [docs/development.md](docs/development.md) — building, testing, releasing
 
 ## License

@@ -45,7 +45,7 @@ src/client/
 scripts/build.mjs        the build
 lib/                     build output, committed
 test/                    unit, activation, integration, and manifest tests
-docs/                    design, shortcuts, development
+docs/                    design, shortcuts, component-api, development
 ```
 
 `lib/` is committed on purpose. DSH loads `lib/client.js` directly, and several

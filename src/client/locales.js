@@ -19,53 +19,59 @@ export const en = {
   // Navigation and page chrome.
   'nav.title': 'Keyboard shortcuts',
   'page.title': 'Keyboard shortcuts',
-  'page.description':
-    'Review the bindings this plugin adds, change them, and choose how the composer reacts to Enter.',
+  'page.description': 'Manage the shortcuts this plugin adds and how the composer responds to Enter.',
+  'page.modified': '{count} customised',
+
+  // Search.
+  'search.placeholder': 'Search commands or keys',
+  'search.label': 'Search shortcuts',
+  'search.clear': 'Clear search',
+  'search.results': '{count} shortcuts found',
+  'search.empty': 'No shortcut matches this search.',
 
   // Sections.
   'section.plugin.title': 'Plugin shortcuts',
-  'section.plugin.description':
-    'Bindings contributed by this plugin. Select a row to record a different combination.',
+  'section.plugin.description': 'Shortcuts this plugin adds. Click a row or Change, then press a new combination.',
+  'section.plugin.unboundNote':
+    'Commands marked No shortcut have no default on this device. Choose Change to assign one.',
   'section.core.title': 'Application shortcuts',
   'section.core.description':
-    'Bindings contributed by other plugins and by DSH itself. They are listed here for reference and stay owned by their own settings.',
-  'section.input.title': 'Input optimisation',
-  'section.input.description':
-    'Change what the composer keys do. Leave this off to keep the stock Enter behaviour.',
+    'Shortcuts from other plugins and from DSH itself. Read-only here; each stays owned by its own settings.',
+  'section.core.expand': 'Show all {count}',
+  'section.core.collapse': 'Hide',
+  'section.input.title': 'Input behaviour',
+  'section.input.description': 'Choose how the composer responds to Enter, and whether Ctrl+/ opens this page.',
+  'section.empty': 'Nothing to show here.',
 
   // Binding rows.
   'row.unbound': 'No shortcut',
   'row.recording': 'Recording…',
   'row.recordHint': 'Recording — press a combination, or Escape to cancel',
-  'row.remove': 'Remove',
+  'row.remove': 'Clear',
   'row.restore': 'Restore default',
-  'row.restoreAll': 'Restore all defaults',
   'row.change': 'Change',
   'row.cancel': 'Cancel',
+  'row.saved': 'Saved',
   'row.conflict': 'Conflicts with {ids}',
   'row.reserved': 'Reserved by the system',
   'row.unsupported': 'Not available here',
   'row.unsupportedKey': 'That key cannot be assigned',
   'row.needsModifier': 'A shortcut needs at least one modifier key',
   'row.edit': 'Change binding for {label}',
-  'row.fixedHint': 'Handled directly by this plugin and cannot be rebound.',
+  'row.removeLabel': 'Clear the binding for {label}',
+  'row.restoreLabel': 'Restore the default binding for {label}',
   'section.fixed.title': 'Input navigation',
-  'section.fixed.description':
-    'Keys this plugin reads straight from the input stream. They are not part of the shortcut registry, so they stay fixed.',
-
-  // Group titles.
-  'group.application': 'Application',
-  'group.input': 'Message input',
-  'group.menus': 'Menus and dialogs',
+  'section.fixed.description': 'Handled directly by this plugin. They always work and cannot be changed.',
 
   // Input optimisation.
   'input.optimize.label': 'Use the optimised composer keys',
   'input.optimize.description':
     'Sends with Ctrl+Enter, inserts a line break with Enter, and uses the complementary Queue or Steer action with Shift+Enter.',
+  'input.takeover.label': 'Use Ctrl+/ to open this page',
+  'input.takeover.description':
+    'Takes Ctrl+/ from the built-in shortcut reference. Turn it off to restore the original binding.',
 
   // Save feedback.
-  'status.saving': 'Saving…',
-  'status.saved': 'Saved',
   'status.failed': 'The application did not accept the change.',
   'status.stale': 'Another change was saved first, so this one was not applied. Try again.',
   'status.writeFailed': 'The shortcut file could not be written. Check that it is not read-only.',
@@ -104,44 +110,51 @@ export const en = {
 export const zh = {
   'nav.title': '快捷键',
   'page.title': '快捷键',
-  'page.description': '查看和修改本插件提供的快捷键，并选择输入框的 Enter 行为。',
+  'page.description': '管理本插件提供的快捷键与输入行为。',
+  'page.modified': '已自定义 {count} 项',
+
+  'search.placeholder': '搜索命令或按键',
+  'search.label': '搜索快捷键',
+  'search.clear': '清除搜索',
+  'search.results': '找到 {count} 个快捷键',
+  'search.empty': '没有匹配的快捷键。',
 
   'section.plugin.title': '插件快捷键',
-  'section.plugin.description': '本插件提供的按键。点击某一行即可录制新的组合键。',
+  'section.plugin.description': '本插件提供的快捷键。点击某一行或「修改」，再按下新的组合键。',
+  'section.plugin.unboundNote': '标为「未设置」的命令在当前设备上没有默认按键。选择「修改」即可指定组合键。',
   'section.core.title': '应用快捷键',
-  'section.core.description':
-    '来自其他插件与 DSH 本身的按键，此处仅供查看，仍由各自的设置页管理。',
-  'section.input.title': '输入优化',
-  'section.input.description': '改变输入框按键的行为。关闭时保持原有的 Enter 行为。',
+  'section.core.description': '来自其他插件与 DSH 本身的快捷键。此处只读，仍由各自的设置页管理。',
+  'section.core.expand': '展开全部 {count} 个',
+  'section.core.collapse': '收起',
+  'section.input.title': '输入行为',
+  'section.input.description': '选择输入框的 Enter 行为，以及 Ctrl+/ 是否打开本页。',
+  'section.empty': '暂无内容。',
 
   'row.unbound': '未设置',
   'row.recording': '录制中…',
-  'row.recordHint': '录制中 —— 请按下组合键，或按 Esc 取消',
+  'row.recordHint': '录制中 —— 请按下新的组合键，或按 Esc 取消',
   'row.remove': '清除',
   'row.restore': '恢复默认',
-  'row.restoreAll': '全部恢复默认',
   'row.change': '修改',
   'row.cancel': '取消',
+  'row.saved': '已保存',
   'row.conflict': '与 {ids} 冲突',
   'row.reserved': '系统保留',
   'row.unsupported': '当前环境不可用',
   'row.unsupportedKey': '该按键无法被指定',
   'row.needsModifier': '快捷键至少需要一个修饰键',
   'row.edit': '修改「{label}」的按键',
-  'row.fixedHint': '由本插件直接处理，无法改键。',
+  'row.removeLabel': '清除「{label}」的按键',
+  'row.restoreLabel': '恢复「{label}」的默认按键',
   'section.fixed.title': '输入跳转',
-  'section.fixed.description': '本插件直接从输入流读取的按键。它们不属于快捷键注册表，因此固定不变。',
-
-  'group.application': '应用',
-  'group.input': '消息输入',
-  'group.menus': '菜单与对话框',
+  'section.fixed.description': '由本插件直接处理，始终生效，不能改键。',
 
   'input.optimize.label': '启用输入优化',
   'input.optimize.description':
     'Ctrl+Enter 发送消息，Enter 换行，Shift+Enter 使用互补的 Queue／Steer 方式。',
+  'input.takeover.label': '用 Ctrl+/ 打开本页',
+  'input.takeover.description': '接管原本属于 DSH 快捷键速查的 Ctrl+/。关闭后恢复原绑定。',
 
-  'status.saving': '保存中…',
-  'status.saved': '已保存',
   'status.failed': '应用没有接受这次修改。',
   'status.stale': '另一处修改先保存了，这次没有生效，请重试。',
   'status.writeFailed': '无法写入快捷键文件，请确认它不是只读的。',
