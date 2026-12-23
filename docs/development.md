@@ -235,7 +235,7 @@ Behaviour fixes that change no identifier are patches.
 
 ### Before publishing
 
-- `README.md` and `README.zh-CN.md` describe the shipped behaviour, including
+- `README.md` and `README.en.md` describe the shipped behaviour, including
   every platform restriction.
 - `docs/shortcuts.md` matches the defaults in `src/client/index.js`.
 - No `console.log` left behind; recoverable problems go through the Cordis

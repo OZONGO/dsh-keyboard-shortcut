@@ -61,7 +61,7 @@ missing documentation update like a failing test.
 ## Definition of done
 
 - `npm test` green and the rebuilt `lib/` committed with the change.
-- Docs updated to match: `README.md` and `README.zh-CN.md` (both languages),
+- Docs updated to match: `README.md` and `README.en.md` (both languages),
   `docs/shortcuts.md` for any binding change, `docs/design.md` for
   architectural ones.
 - A `CHANGELOG.md` entry under `Unreleased` (Keep a Changelog).

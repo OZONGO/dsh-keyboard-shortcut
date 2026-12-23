@@ -51,7 +51,7 @@ npm test          # build check plus the suite
 2. Make the change, with tests.
 3. Run `npm run build` and commit the updated `lib/` — it is committed on purpose,
    and `npm run check` fails if it does not match the sources.
-4. Update the docs the change affects: `README.md`, `README.zh-CN.md`,
+4. Update the docs the change affects: `README.md`, `README.en.md`,
    `docs/shortcuts.md` for any binding change, `docs/design.md` for any
    architectural one.
 5. Add a `CHANGELOG.md` entry under `Unreleased`.

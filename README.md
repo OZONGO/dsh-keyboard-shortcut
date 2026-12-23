@@ -1,195 +1,211 @@
 # dsh-keyboard-shortcut
 
-A Keyboard Shortcuts settings page for DeepSeek Harness (DSH), with permission-mode
-cycling, reasoning-effort stepping, prompt navigation, a status-page shortcut, a
-task-list toggle, and an optional composer key remap.
+**为 DeepSeek Harness（DSH）提供键盘优先的操作控制。**
 
-[中文文档](README.zh-CN.md)
+中文 | [English](README.en.md)
 
-## Overview
+[![npm version](https://img.shields.io/npm/v/dsh-keyboard-shortcut.svg)](https://www.npmjs.com/package/dsh-keyboard-shortcut)
+[![DSH](https://img.shields.io/badge/DSH-%5E0.3.0--rc.1-4d6bfe.svg)](https://github.com/deepseek-ai/deepseek-harness)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-`dsh-keyboard-shortcut` adds one page to DSH's Settings panel and eight shortcuts
-to the application. The page lists every binding in the running application,
-lets you change the ones this plugin owns, and carries a switch for remapping the
-composer's Enter keys.
+本插件在 DSH 中增加 **设置 → 快捷键** 页面、6 个可改键命令、固定的输入跳转，以及可选的输入框 Enter 手势重映射。它复用 DSH 自己的快捷键注册表、设置壳层、权限目录、模型选择器、轮次导航条、任务清单和右侧边栏，而不是重新实现这些能力。
 
-Every shortcut this plugin adds is an ordinary DSH command. It appears in the
-shortcut reference, it can be rebound, and it respects the same conflict rules as
-the built-in commands.
+## 功能
 
-## Requirements
+- **快捷键设置页**：位于 **设置 → 快捷键**，支持搜索、分组卡片、行内保存反馈，以及 **清除**、**恢复默认** 操作。
+- **6 个可改键命令**：打开本设置页、切换权限模式、降低或提高思考强度、打开 DeepSeek 服务状态页、展开或收起任务清单。
+- **输入跳转**：使用 <kbd>PgUp</kbd> / <kbd>PgDn</kbd> 通过 DSH 自己的轮次导航条在轮次之间移动。
+- **输入行为开关**：调整输入框的 Enter 手势，以及是否用 <kbd>Ctrl</kbd>+<kbd>/</kbd> 打开本设置页。
+- **只读的应用快捷键参考**：在同一页查看 DSH 与其他插件注册的快捷键，便于理解冲突。
+- **英文与简体中文界面**：跟随 DSH 的主题变量、语言和键盘约定。
 
-| Requirement | Minimum |
-|---|---|
-| DeepSeek Harness | `0.3.0-rc.1` |
-| Node.js (for building from source) | `24.22.3` |
+## 环境要求
 
-This plugin is a **client plugin**: everything it does happens in the browser
-half. Its Host half is an empty `apply` that exists only so DSH serves the
-browser bundle.
+| 组件 | 要求 |
+| --- | --- |
+| DeepSeek Harness | `^0.3.0-rc.1` — 0.3 系列。不支持 DSH 0.2.x。 |
+| Node.js | 开发与 CLI 使用需要 `>=24.22.3`；这也是 DSH 自身的最低要求。 |
+| React | `^19.3.1` 对等依赖，由 DSH 提供；插件自身不捆绑任何运行时依赖。 |
 
-The DSH requirement is declared as `engines.dsh`, so a Host this version was not
-built for refuses the bundle instead of loading it and misbehaving.
+DSH Desktop 和 DSH Web 都受支持。在 Web 上，五个桌面端命令会注册且可改键，但默认不绑定，因为 DSH 的浏览器快捷键规则不接受它们的桌面组合。<kbd>Ctrl</kbd>+<kbd>/</kbd> 与两个翻页键在两边都可用。
 
-## Install
+## 安装
 
-Install into a profile with the DSH plugin command:
+### dsh-market 插件市场（推荐）
 
-```sh
+若安装了 dsh-market 插件，在 **插件市场** 页面搜索 `dsh-keyboard-shortcut` 安装。
+
+### 在 DSH Desktop 安装
+
+1. 打开 **插件** 页面。
+2. 选择 **添加插件**，安装 `dsh-keyboard-shortcut`。
+3. 启用该 Bundle。如果 DSH 提示，请重新打开窗口或重启 DSH。
+
+### 通过 CLI 安装（Web profile）
+
+安装：
+```bash
 dsh plugin --profile <profile> add dsh-keyboard-shortcut
 ```
 
-Then restart the profile, or toggle the bundle off and on from **Settings →
-Plugins** if the profile reloads live.
+更新：
+```bash
+dsh plugin --profile <profile> update dsh-keyboard-shortcut
+```
 
-## What you get
+把 `<profile>` 换成目标 profile 名称（通常是 `web`），然后重启该 profile。
 
-### A Keyboard Shortcuts settings page
+**DSH Desktop 的 `desktop` profile 由 Electron 应用自己管理**：请在桌面端的插件页（或 dsh-market）里安装； `dsh` 命令会拒绝管理 `desktop` profile。
 
-**Settings → Keyboard shortcuts** sits directly after General. It has four
-sections:
+从本地源码安装请使用 [docs/development.md](docs/development.md) 中的开发安装流程。`file:` 依赖会被复制而不是链接，因此修改源码后需要重新构建并复制产物。
 
-- **Plugin shortcuts** — the commands this plugin owns. Click a row (or Change),
-  press a combination, and it saves. A bound command can be cleared, and a
-  customised one can be restored to its default.
-- **Input behaviour** — the two switches described below: the composer Enter
-  remap and the Ctrl+/ takeover.
-- **Input navigation** — the two page-key shortcuts. These have no command id,
-  so they are listed read-only rather than being rebindable; the reason is under
-  [Known limitations](#known-limitations).
-- **Application shortcuts** — every other registered command, read-only and
-  collapsed by default behind a count. This is the table that makes a binding
-  conflict comprehensible: when a combination is refused, the command that
-  already owns it is named.
+## 快速上手
 
-A search field above the sections filters all three shortcut lists by command
-name, key and alias; the application reference opens while a query is active.
-The header shows how many shortcuts have been customised. A note above the
-plugin list says how many shortcuts have no default in this window — their
-desktop combinations are not admitted by DSH's Web allowlist — and that Change
-assigns one. Save feedback (saved or the refusal reason) appears in the row that
-changed.
+启用插件后，打开 **设置 → 快捷键**，或在接管开启时按 <kbd>Ctrl</kbd>+<kbd>/</kbd>（macOS 为 <kbd>Cmd</kbd>+<kbd>/</kbd>）。
 
-### Shortcuts
+- **插件快捷键**：点击某一行或 **修改**，再按下新的组合键。<kbd>Esc</kbd> 或 <kbd>Tab</kbd> 会取消录制。用 **清除** 取消绑定，用 **恢复默认** 移除覆盖。
+- **输入行为**：两个开关，说明见[偏好与存储数据](#偏好与存储数据)。
+- **输入跳转**：<kbd>PgUp</kbd> 和 <kbd>PgDn</kbd>，以只读行显示。
+- **应用快捷键**：DSH 与其他插件命令的只读参考。默认收起，搜索时自动展开。
 
-| Shortcut | Action | Platforms |
-|---|---|---|
-| <kbd>Ctrl</kbd>+<kbd>Q</kbd> | Cycle to the next permission mode | Desktop Windows, macOS |
-| <kbd>Ctrl</kbd>+<kbd>1</kbd> | Lower the reasoning effort one level | Desktop |
-| <kbd>Ctrl</kbd>+<kbd>2</kbd> | Raise the reasoning effort one level | Desktop |
-| <kbd>Alt</kbd>+<kbd>A</kbd> | Open the DeepSeek status page in the sidebar browser | Desktop |
-| <kbd>Ctrl</kbd>+<kbd>L</kbd> | Expand or collapse the task list | Desktop |
-| <kbd>PgUp</kbd> | Go to the previous input | All (fixed) |
-| <kbd>PgDn</kbd> | Go to the next input | All (fixed) |
-| <kbd>Ctrl</kbd>+<kbd>/</kbd> | Open this plugin's settings page | All |
+搜索框会按命令名称、显示的按键、别名或命令 id 过滤所有列表。
 
-<kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>/</kbd> is the built-in shortcut reference's
-default binding. This plugin claims it through the shortcut preference layer, so
-the reference dialog moves off that key and stays reachable from **Settings →
-General → Edit shortcuts**. The **Use Ctrl+/ to open this page** switch under
-**Input behaviour** turns the takeover off and restores the original binding.
+## 快捷键
 
-### Input optimisation
+| 操作 | 默认按键 | 默认 profile |
+| --- | --- | --- |
+| 打开快捷键设置 | <kbd>Ctrl</kbd>+<kbd>/</kbd>（macOS 为 <kbd>Cmd</kbd>+<kbd>/</kbd>） | 所有 profile，通过用户级覆盖实现 |
+| 切换权限模式 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | DSH 桌面端：Windows、macOS |
+| 降低思考强度 | <kbd>Ctrl</kbd>+<kbd>1</kbd> | DSH 桌面端：Windows、macOS、Linux |
+| 提高思考强度 | <kbd>Ctrl</kbd>+<kbd>2</kbd> | DSH 桌面端：Windows、macOS、Linux |
+| 打开 DeepSeek 服务状态页 | <kbd>Alt</kbd>+<kbd>A</kbd> | DSH 桌面端：Windows、macOS、Linux |
+| 展开或收起任务清单 | <kbd>Ctrl</kbd>+<kbd>L</kbd> | DSH 桌面端：Windows、macOS、Linux |
+| 跳到上一条 / 下一条输入 | <kbd>PgUp</kbd> / <kbd>PgDn</kbd> | 所有平台；固定不可改 |
 
-When enabled, the composer's three Enter gestures rotate:
+6 个已注册命令都可以在本插件设置页改键。<kbd>PgUp</kbd> 和 <kbd>PgDn</kbd> 不是注册命令：DSH 的快捷键代码白名单不接受这两个代码，所以插件直接读取它们，并在页面上显示为只读行。它们不会出现在 DSH 自己的快捷键速查中。
 
-| Stroke | Default | With input optimisation |
-|---|---|---|
-| <kbd>Enter</kbd> | Send | Insert a line break |
-| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Complementary Queue/Steer | Send |
-| <kbd>Shift</kbd>+<kbd>Enter</kbd> | Insert a line break | Complementary Queue/Steer |
+桌面端的默认绑定使用字面量 <kbd>Ctrl</kbd> 与 <kbd>Alt</kbd>，不是 Cmd。因此在 macOS 上是 <kbd>Ctrl</kbd>+<kbd>Q</kbd>、<kbd>Ctrl</kbd>+<kbd>1</kbd>、<kbd>Ctrl</kbd>+<kbd>2</kbd>、<kbd>Ctrl</kbd>+<kbd>L</kbd> 和 <kbd>Option</kbd>+<kbd>A</kbd>。DSH 桌面端 Linux 没有 <kbd>Ctrl</kbd>+<kbd>Q</kbd> 的默认值；命令仍然存在，可以改为其他组合。
 
-The switch is off by default.
+### Ctrl+/ 是如何接管的
 
-## Configuration
+<kbd>Ctrl</kbd>+<kbd>/</kbd> 原本是 DSH 内置快捷键速查的绑定。本插件不声明与之冲突的默认值。相反，当 **用 Ctrl+/ 打开本页** 开启时，插件会写入两条普通的用户级覆盖：清空 DSH 的 `shortcuts.open` 绑定，再把同一个组合给 `keyboard-shortcut.open`。
 
-The plugin reads two switches from browser storage; both are editable under
-**Input behaviour** on the settings page. The composer switch is off by
-default, the shortcut takeover is on, and both are per device.
+- 两条命令都会在 DSH 快捷键速查中显示为已自定义。
+- 如果你此前已经自定义了 DSH 内置的 <kbd>Ctrl</kbd>+<kbd>/</kbd>，插件会尊重你的选择，不覆盖它。
+- 关闭这个开关会恢复两边的默认值。在 DSH 快捷键速查中恢复任意一行的默认值，会撤销该行对应的那一半接管。
 
-| Key | Default | Meaning |
-|---|---|---|
-| `optimizeComposerKeys` | `false` | Rotate the composer's Enter gestures |
-| `takeOverShortcutKey` | `true` | Give <kbd>Ctrl</kbd>+<kbd>/</kbd> to this plugin |
+## 行为说明
 
-Preferences live in `localStorage` under `dsh.keyboard-shortcut.v1`, beside the
-key bindings DSH itself stores per device. They are not in the Host settings
-document, so one machine's choice cannot rewrite another's.
+### 切换权限模式
 
-Changing a binding through the settings page writes to DSH's own shortcut store —
-`localStorage` on Web, `userData/keybindings.json` under Electron — so the
-binding also appears in DSH's shortcut reference and can be changed there too.
-The plugin never stores a binding of its own.
+- 从 Host 实时读取权限目录，因此其他插件新增、重命名或移除的模式无需重启即可跟随。
+- 到末尾后会回绕到第一项。当前值不在目录中（例如 `custom`，或 Host 已移除的预设）时，会前进到第一个可用模式。
+- 需要打开的会话，以及提供权限预设的部署。
+- 通过 DSH 的 `/permission` 命令立即应用下一个模式。与内置选择器不同，它对最宽松的权限模式 **不会** 显示确认步骤。
 
-## Permissions
+### 思考强度
 
-The plugin requests no elevated permissions. It reads the session projections
-DSH already publishes to the browser and runs the same `/permission` command the
-built-in picker runs. It performs no filesystem access and no network requests.
+- 按当前模型公布的顺序步进一级。这个顺序来自模型本身，不是插件写死的列表。
+- 到达两端后停住并提示已到限制，不会回绕；否则从最高档回绕可能悄悄关闭思考。
+- 与输入框的模型选择器使用同一份按会话共享的模型目录，因此快捷键和界面选择器会保持一致。
+- 需要打开的、非子代理会话，并且模型要公布思考强度等级。被寻址的子代理会话会被拒绝，因为它的选择属于父会话。
 
-## Known limitations
+### 服务状态页
 
-- **Cycle, effort, status-page and task-list shortcuts are Desktop-only by
-  default.** DSH reserves <kbd>Ctrl</kbd>+<kbd>Q</kbd> outside Desktop Windows
-  and macOS, and browsers claim <kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>Ctrl</kbd>+<kbd>8</kbd>
-  for tab switching. <kbd>Alt</kbd>+<kbd>A</kbd> and <kbd>Ctrl</kbd>+<kbd>L</kbd>
-  are not admitted by the browser allowlist at all — a single non-primary
-  modifier is refused, and both keys are spoken for. DSH validates a default
-  against all six device profiles at registration, so declaring one of these for
-  Web would take the whole command down. All five commands exist in a Web window
-  and can be bound by hand; they simply ship unbound there.
-- **The status-page shortcut reuses a page, not a tab.** The sidebar browser
-  registers itself as a tab type that may appear more than once, so opening it
-  through the sidebar's own API always mints a new tab. The plugin therefore
-  looks for a browser tab that is *showing the status page* and reveals it,
-  expanding the column if it is collapsed. A tab on another address is left alone
-  and the status page opens beside it, and a tab belonging to another session is
-  ignored, because the sidebar only reveals tabs in the session on screen.
-- **The task-list toggle clicks the panel header.** DSH keeps the collapsed
-  state inside the panel component and exposes no handle, so the shortcut drives
-  the same button a click would. A session with no task list shows nothing to
-  toggle, which the shortcut reports instead of failing.
-- **Prompt navigation drives the turn rail.** DSH publishes no service for
-  jumping to a turn, so the shortcut activates the rail's own marks. A turn is
-  anchored at its first user message, so "previous input" means "previous turn".
-- **The page keys cannot be registered, so they are read raw.**
-  <kbd>PgUp</kbd>/<kbd>PgDn</kbd> are handled through `observeFixedInput`
-  rather than `registerFixed`, because DSH's shortcut registry validates every
-  declared code against a closed whitelist — `Key*`, `Digit*`, `F1`–`F24`, and a
-  fixed set of named keys that does **not** include the page keys.
-  `registerFixed` normalizes its bindings up front and throws
-  `Unsupported shortcut code: PageUp`, so a registration could never succeed.
-  The keyboard layer forwards every keydown to `observeFixedInput` regardless of
-  registration, so the keys work; they just have no catalog row, and the settings
-  page lists them from a local table as non-rebindable rows.
-- **The composer remap is a DOM-layer integration.** The composer's keymap is
-  private to `dsh-client-ui-conversation`; the option rewrites an event's
-  modifier flags rather than reimplementing the send logic. See
-  [docs/design.md](docs/design.md) for the reasoning and the failure mode.
-- **Recording loses React state.** Rebinding re-registers the command and
-  re-renders the page, like any catalog change.
+- 在 DSH 的右侧边栏浏览器中打开 <https://status.deepseek.com/>。
+- 只复用当前正在显示状态页域名的标签，或本插件刚刚打开、地址尚未落盘的标签。显示其他页面的标签不会被改动，而是在旁边新开一个标签。
+- 如果右侧边栏处于收起状态，会先展开再显示标签。属于其他会话的标签会被忽略。
+- 需要打开的会话和右侧边栏。
 
-## Development
+### 任务清单
+
+- 通过点击面板自己的标题按钮，展开或收起 DSH 显示在输入框上方的任务清单。
+- 当输入框区域有标记时，作用于当前会话的面板。
+- 会话没有清单时提示 **当前会话没有任务清单。**
+
+### 输入跳转
+
+- <kbd>PgUp</kbd> 和 <kbd>PgDn</kbd> 通过 DSH 的轮次导航条跳到上一轮或下一轮；每轮以该轮第一条用户输入为锚点。
+- 到达两端时提示没有上一条或下一条输入；如果当前布局没有轮次导航，则提示不可用。
+- 按住修饰键、输入法组合输入期间、模态层内和终端内会忽略这两个键。终端要用它们滚动自己的回滚内容。
+
+### Enter 手势重映射
+
+**启用输入优化** 默认关闭。开启后，输入框的 Enter 手势会轮换：
+
+| 手势 | 开关关闭（DSH 默认） | 开关开启 |
+| --- | --- | --- |
+| <kbd>Enter</kbd> | 发送 | 插入换行 |
+| <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Enter</kbd> | 互补的 Queue/Steer | 发送 |
+| <kbd>Shift</kbd>+<kbd>Enter</kbd> | 插入换行 | 互补的 Queue/Steer |
+
+重映射只改写输入框内原始受信任 Enter 事件的修饰键标志，不调用 `preventDefault` 或 `stopPropagation`。在输入法组合输入期间、斜杠/提及菜单打开时、可编辑输入框之外、`inert` 子树内，以及 <kbd>Alt</kbd>+<kbd>Enter</kbd> 或 <kbd>Ctrl</kbd>+<kbd>Meta</kbd>+<kbd>Enter</kbd> 上，它会退让，保持 DSH 原有行为。
+
+## 自定义快捷键
+
+修改会通过 DSH 的快捷键注册表保存。被接受的绑定会同时出现在本页和 DSH 自己的快捷键速查中；被拒绝的绑定不会存储。页面会在发生变化的行内说明原因，包括：
+
+- 冲突，并指出已经占用该组合的命令；
+- 组合被系统保留；
+- 缺少修饰键；
+- 注册表无法指定该按键；
+- 当前浏览器环境不支持该组合；
+- 版本已过期、快捷键文件无法读取或写入失败。
+
+本插件只编辑自己的命令。其他插件的命令会显示在 **应用快捷键** 中作为只读参考，仍由各自的设置页管理。
+
+## 偏好与存储数据
+
+| 页面上的开关 | 内部键 | 默认值 |
+| --- | --- | --- |
+| **启用输入优化** | `optimizeComposerKeys` | 关闭 |
+| **用 Ctrl+/ 打开本页** | `takeOverShortcutKey` | 开启 |
+
+两个开关按设备和来源保存在浏览器 `localStorage` 的 `dsh.keyboard-shortcut.v1` 中，不是 Host 设置。清除站点数据会把它们恢复为上述默认值。如果存储不可用或写入失败，开关仍会在当前会话生效，但无法持久化。
+
+快捷键覆盖由 DSH 的快捷键注册表保存，不在本插件的偏好文档里。Web 存在来源本地的 `dsh.keybindings.v1`；桌面端存在 `userData/keybindings.json`。禁用本 Bundle 不会清除这些开关，也不会清除 DSH 已保存的覆盖。
+
+## 隐私与失败行为
+
+- Host 半侧是一个有意留空的 `apply`：不拥有任何 Host 服务、Remote、配置 schema 或凭据，也不收集遥测。
+- 浏览器半侧只读写上面描述的本地 DSH 界面与存储。它自己不发起网络请求；服务状态页快捷键只是让 DSH 的侧边栏浏览器加载 <https://status.deepseek.com/>。
+- 各项集成独立降级。缺少某个服务只会让对应命令不可用；默认绑定冲突只会跳过该命令并记录警告；其余功能仍然可用。
+- 状态页标签查找、任务清单开关和轮次导航会读取 DSH 的 DOM 结构，因为 DSH 没有为这些操作提供服务。如果未来的 DSH 改变这些结构，对应操作可能报告不可用，其他功能继续工作。
+- 禁用 Bundle 会移除设置页、命令、固定翻页键和输入框重映射；已保存的开关和快捷键覆盖仍会保留，如上所述。
+
+## 常见问题
+
+- **<kbd>Ctrl</kbd>+<kbd>/</kbd> 仍然打开 DSH 的快捷键速查。** 请检查 **用 Ctrl+/ 打开本页** 是否开启。如果此前自定义过 DSH 内置的 <kbd>Ctrl</kbd>+<kbd>/</kbd>，插件会特意保留你的设置；请先恢复该命令的默认值，再把插件的开关关闭再打开。
+- **Web 中桌面快捷键显示“未设置”。** 这是预期行为：这些命令在浏览器窗口中默认不绑定。点击该行，分配一个 Web 可用的组合即可。
+- **DSH 桌面端 Linux 上 <kbd>Ctrl</kbd>+<kbd>Q</kbd> 没有反应。** 该平台没有默认值，请在设置页分配其他组合。
+- **启用另一个插件后某个快捷键不见了。** 另一个插件已经占用了该默认组合。这个命令会被跳过并记录警告；请改绑其他组合，或停用冲突插件。
+- **服务状态页新开了标签，没有复用已有标签。** 插件只复用正在显示 `status.deepseek.com` 的标签（或它刚刚打开的标签）。这是有意为之，避免在侧边栏里显示不相关的页面。
+
+## 开发
+
+需要 Node.js `>=24.22.3`。
 
 ```sh
 npm install
-npm run build      # writes lib/index.js and lib/client.js
-npm test           # build check + unit tests
-npm run watch      # rebuild the client half on change
+npm test          # 构建校验加完整测试套件
+npm run build     # 生成 lib/index.js 和 lib/client.js
+npm run check     # 若已提交的 lib/ 过期则失败
+npm run watch     # 源码变化时重新构建客户端半侧
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and
-[docs/development.md](docs/development.md).
+`lib/` 是提交到仓库的构建产物。修改 `src/` 后请运行 `npm run build`，并把更新后的 `lib/` 一起提交。浏览器 Bundle 由 `scripts/build.mjs` 生成，并包在 DSH 的模块加载器注册信封中；`react` 保持外部依赖，由 DSH 提供。本地安装、测试套件说明和发布流程见 [docs/development.md](docs/development.md)。
 
-## Documentation
+## 文档
 
-- [docs/design.md](docs/design.md) — architecture and the decisions behind it
-- [docs/shortcuts.md](docs/shortcuts.md) — every binding, its owner, and its
-  failure modes
-- [docs/component-api.md](docs/component-api.md) — the client components, their
-  props, and the data contracts they read (Chinese)
-- [docs/development.md](docs/development.md) — building, testing, releasing
+| 文档 | 内容 |
+| --- | --- |
+| [docs/shortcuts.md](docs/shortcuts.md) | 每个绑定、为什么有些默认值只限桌面端，以及边界行为 |
+| [docs/design.md](docs/design.md) | 架构、DSH 集成点与失败模式 |
+| [docs/development.md](docs/development.md) | 构建、测试、本地安装、验证与发布 |
+| [docs/component-api.md](docs/component-api.md) | 客户端组件、服务、插槽与快捷键契约的中文参考 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 贡献流程与约定 |
+| [CHANGELOG.md](CHANGELOG.md) | 版本变更历史 |
 
-## License
+## 许可证
 
-[MIT](LICENSE)
+[MIT](LICENSE) © OZONGO

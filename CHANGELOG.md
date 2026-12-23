@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`README.md` is now the Chinese primary README**, with the English translation
+  in `README.en.md`. Both add a DSH `^0.3.0-rc.1` compatibility badge, and the
+  English install section uses the **Plugin Market** and **Add plugin** labels.
 - **The Keyboard Shortcuts settings page now follows the shipped General
   settings page.** It opens with a page title, the customised count and a
   search field; plugin shortcuts come first, then the input switches, then the
