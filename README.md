@@ -64,9 +64,11 @@ sections:
 
 A search field above the sections filters all three shortcut lists by command
 name, key and alias; the application reference opens while a query is active.
-The header shows how many shortcuts have been customised, a command with no
-default on this device is explained above the list, and save feedback (saved or
-the refusal reason) appears in the row that changed.
+The header shows how many shortcuts have been customised. A note above the
+plugin list says how many shortcuts have no default in this window — their
+desktop combinations are not admitted by DSH's Web allowlist — and that Change
+assigns one. Save feedback (saved or the refusal reason) appears in the row that
+changed.
 
 ### Shortcuts
 

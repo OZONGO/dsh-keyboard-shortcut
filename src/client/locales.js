@@ -33,7 +33,7 @@ export const en = {
   'section.plugin.title': 'Plugin shortcuts',
   'section.plugin.description': 'Shortcuts this plugin adds. Click a row or Change, then press a new combination.',
   'section.plugin.unboundNote':
-    'Commands marked No shortcut have no default on this device. Choose Change to assign one.',
+    'This window has no default for {count} shortcuts: DSH does not admit their desktop combinations on the web, so the plugin declares them for the desktop app only. Choose Change to assign one here.',
   'section.core.title': 'Application shortcuts',
   'section.core.description':
     'Shortcuts from other plugins and from DSH itself. Read-only here; each stays owned by its own settings.',
@@ -121,7 +121,7 @@ export const zh = {
 
   'section.plugin.title': '插件快捷键',
   'section.plugin.description': '本插件提供的快捷键。点击某一行或「修改」，再按下新的组合键。',
-  'section.plugin.unboundNote': '标为「未设置」的命令在当前设备上没有默认按键。选择「修改」即可指定组合键。',
+  'section.plugin.unboundNote': '当前窗口有 {count} 个快捷键没有默认值：DSH 的浏览器规则不接受这些桌面组合，所以插件只在桌面应用里声明了它们。选择「修改」可为当前窗口指定组合键。',
   'section.core.title': '应用快捷键',
   'section.core.description': '来自其他插件与 DSH 本身的快捷键。此处只读，仍由各自的设置页管理。',
   'section.core.expand': '展开全部 {count} 个',

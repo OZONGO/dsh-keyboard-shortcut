@@ -39,12 +39,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refusal shapes — the page's `refused` + `issue: 'conflict'` and the registry's
   `conflict` — render the same sentence.
 - **Unbound defaults on the current device are explained** above the plugin
-  list, and empty lists use their own empty-state copy.
+  list — including how many shortcuts lack a default and why DSH's Web allowlist
+  rejects their desktop combinations — and empty lists use their own empty-state
+  copy.
 - Unused locale keys (`row.restoreAll`, `row.fixedHint`, `group.*`,
   `status.saving`, `status.saved`) were removed.
 
 ### Fixed
 
+- **A checked switch was nearly invisible in dark mode.** The knob was hard-coded
+  white on the near-white `--dsw-alias-brand-primary` track. The switch now uses
+  the shipped Switch primitive's tokens — `--dsw-alias-border-l3` off,
+  `--dsw-alias-switch-thumb` for the off thumb and
+  `--dsw-alias-label-primary-foreground` for the on thumb — so the knob stays
+  visible in both themes.
 - **A conflict refused by the page's own pre-check showed the generic failure
   sentence** instead of naming the command that holds the combination:
   `describeFailure` only recognised `status: 'conflict'`, while `saveBinding`

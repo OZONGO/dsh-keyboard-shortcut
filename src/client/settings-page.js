@@ -153,10 +153,13 @@ const STYLESHEET = `
 .${CSS.empty}{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;padding:12px 0}
 .${CSS.switchRow}{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 0}
 .${CSS.switchRow} + .${CSS.switchRow}{border-top:.5px solid var(--dsw-alias-border-l2)}
-.${CSS.switchTrack}{box-sizing:border-box;flex:none;width:36px;height:20px;border-radius:999px;background:var(--dsw-alias-border-l4,var(--dsw-alias-border-l2));border:none;cursor:pointer;padding:0;position:relative;transition:background-color .12s}
+/* Match the shipped Switch primitive: the checked thumb uses the foreground-on-brand
+   token, not white. In dark mode brand-primary is near-white, so a white thumb on
+   the white track left no visible knob and the control stopped reading as a switch. */
+.${CSS.switchTrack}{box-sizing:border-box;flex:none;width:36px;height:20px;border-radius:999px;background:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));border:none;cursor:pointer;padding:2px;position:relative;corner-shape:round;transition:background-color .12s}
 .${CSS.switchOn}{background:var(--dsw-alias-brand-primary)}
-.${CSS.switchKnob}{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .12s}
-.${CSS.switchOn} .${CSS.switchKnob}{transform:translateX(16px)}
+.${CSS.switchKnob}{display:block;position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-switch-thumb,var(--dsw-alias-label-tertiary));transition:transform .12s,background-color .12s}
+.${CSS.switchOn} .${CSS.switchKnob}{transform:translateX(16px);background:var(--dsw-alias-label-primary-foreground)}
 .${CSS.button}:focus-visible,.${CSS.buttonQuiet}:focus-visible,.${CSS.switchTrack}:focus-visible,.${CSS.searchClear}:focus-visible,.${CSS.disclosure}:focus-visible{outline:1px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
 @media (max-width:560px){
   .${CSS.row}{flex-wrap:wrap}
@@ -773,7 +776,7 @@ export function createSettingsPage(service) {
     const shownOthers = filtering ? others.filter((row) => matchesQuery(row, query)) : others
     const totalMatches = shownRows.length + shownFixed.length + shownOthers.length
     const modifiedCount = rows.filter((row) => row.modified === true).length
-    const unboundDefault = rows.some((row) => (row.binding === null || row.binding === undefined) && row.modified !== true)
+    const unboundDefaultCount = rows.filter((row) => (row.binding === null || row.binding === undefined) && row.modified !== true).length
 
     return h(
       'div',
@@ -812,8 +815,8 @@ export function createSettingsPage(service) {
               count: shownRows.length,
               name: 'plugin'
             },
-            !filtering && unboundDefault
-              ? h('p', { className: CSS.note }, t('section.plugin.unboundNote'))
+            !filtering && unboundDefaultCount > 0
+              ? h('p', { className: CSS.note }, t('section.plugin.unboundNote', { count: unboundDefaultCount }))
               : null,
             shownRows.length === 0
               ? h('p', { className: CSS.empty }, t('section.empty'))

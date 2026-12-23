@@ -26,7 +26,7 @@ import { describe, it } from 'node:test'
 import { createElement as h } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-import { createSettingsPage, describeFailure, injectStyles, matchesQuery } from '../src/client/settings-page.js'
+import { createSettingsPage, describeFailure, injectStyles, matchesQuery, STYLESHEET } from '../src/client/settings-page.js'
 
 /** The class prefix the page uses for its rows. */
 const ROW = 'dshKbd_row'
@@ -322,7 +322,7 @@ describe('settings page rendering', () => {
 
   it('shows the unbound-default note only while some row is unbound by default', () => {
     const unbound = render(serviceFor({ owned: [ownedRow({ binding: null, keys: [] })] }))
-    assert.match(unbound, /t:section\.plugin\.unboundNote/u)
+    assert.match(unbound, /t:section\.plugin\.unboundNote\(\{&quot;count&quot;:1\}\)/u)
     assert.doesNotMatch(render(serviceFor()), /t:section\.plugin\.unboundNote/u)
   })
 
@@ -390,6 +390,12 @@ function fakeDocument() {
 }
 
 describe('settings page stylesheet', () => {
+  it('uses the shipped switch thumb tokens so a checked switch stays legible in dark mode', () => {
+    assert.match(STYLESHEET, /--dsw-alias-switch-thumb/u)
+    assert.match(STYLESHEET, /--dsw-alias-label-primary-foreground/u)
+    assert.doesNotMatch(STYLESHEET, /background:#fff/u, 'a white thumb vanishes on the near-white dark-mode brand track')
+  })
+
   it('installs the page stylesheet and removes it when the page unmounts', () => {
     // DSH's renderer only removes the stylesheets it installed itself, so a
     // plugin that appends one and never removes it leaves its CSS behind after

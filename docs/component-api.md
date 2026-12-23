@@ -221,7 +221,7 @@ KeyboardShortcutPage
   1. `header`：`h2.dshKbd_title` = `t('page.title')`；`modifiedCount > 0` 时 `span.dshKbd_modified` = `t('page.modified', { count })`；`p.dshKbd_intro` = `t('page.description')`。
   2. `SearchField`：`role="search"`，`input[type=search]`，placeholder `search.placeholder`，`aria-label` = `search.label`；有 query 时显示清除按钮（`search.clear`）。在搜索框按 Escape 会清空 query 并 `stopPropagation()`，不关闭设置面板。
   3. 过滤中 `p.dshKbd_searchSummary[role=status]`。
-  4. `Section` 插件快捷键（`name: 'plugin'`，`count: shownRows.length`）：有未修改且 `binding == null` 的行时先渲染 `p.dshKbd_note`（`section.plugin.unboundNote`）；`div.dshKbd_card` 包住 `EditableRow`。
+  4. `Section` 插件快捷键（`name: 'plugin'`，`count: shownRows.length`）：`unboundDefaultCount > 0`（未修改且 `binding == null` 的行数）时先渲染 `p.dshKbd_note`（`section.plugin.unboundNote`，`{ count: unboundDefaultCount }`）；`div.dshKbd_card` 包住 `EditableRow`。
   5. `Section` 输入行为（`name: 'input'`，过滤中隐藏）：两个 `PreferenceRow` —— `optimizeComposerKeys` 与 `takeOverShortcutKey`。
   6. `Section` 输入跳转（`name: 'fixed'`）：`ReferenceRow`。
   7. `Section` 应用快捷键（`name: 'core'`）：头部右侧是展开/收起按钮（`aria-expanded`、`aria-controls=referenceId`），`div.dshKbd_card[id=referenceId][hidden]` 包住 `ReferenceRow`。
@@ -635,11 +635,11 @@ SHORTCUT_BINDING = { code: 'Slash', modifiers: ['primary'] }
 | `dshKbd_row`、`dshKbd_rowRecording`、`dshKbd_rowButton`、`dshKbd_rowText`、`dshKbd_rowTitle`、`dshKbd_rowHint`、`dshKbd_rowHintError`、`dshKbd_rowHintOk`、`dshKbd_control` | 行：`min-height: 56px`、整行按钮、行内提示 |
 | `dshKbd_keys`、`dshKbd_key`、`dshKbd_separator` | keycap 与 `+` 分隔符 |
 | `dshKbd_button`、`dshKbd_buttonQuiet`、`dshKbd_recording` | 按钮、录制高亮 |
-| `dshKbd_switchRow`、`dshKbd_switchTrack`、`dshKbd_switchKnob`、`dshKbd_switchOn` | 开关 |
+| `dshKbd_switchRow`、`dshKbd_switchTrack`、`dshKbd_switchKnob`、`dshKbd_switchOn` | 开关（与 DSH 原语同款 token：off `--dsw-alias-border-l3` + thumb `--dsw-alias-switch-thumb`；on `--dsw-alias-brand-primary` + thumb `--dsw-alias-label-primary-foreground`，深色模式下也有清晰对比） |
 | `dshKbd_empty` | 空状态 |
 | `dshKbdToastRoot`、`dshKbdToast` | `shell.overlay` 提示（fixed、底部居中、`z-index: 1200`、`pointer-events: none`） |
 
-颜色与圆角全部走 DSH 主题 token（无插件私有色值）：`--dsw-alias-bg-module-platform`、`--dsw-alias-bg-overlay`、`--dsw-alias-border-l2`、`--dsw-alias-border-l4`（有 l2 兜底）、`--dsw-alias-brand-primary`、`--dsw-alias-interactive-bg-hover`、`--dsw-alias-label-primary`、`--dsw-alias-label-secondary`、`--dsw-alias-label-tertiary`、`--dsw-alias-state-business-primary`（`--dsw-focus-ring-color` 的兜底）、`--dsw-alias-state-error-primary`、`--dsw-alias-state-success-secondary`、`--dsw-alias-settings-card-stroke` / `--dsw-alias-settings-card-fill`（有 l2 / module-platform 兜底）、`--dsw-elevation-prominent`、`--dsw-radius-sm`、`--dsw-radius-md`、`--dsw-radius-xl`；提示的底部位置用 `--dsh-composer-height`（缺省 152px）。`prefers-reduced-motion: reduce` 时去掉提示动画。窄于 560px 时行允许换行（`.rowText { min-width: 120px }`、`.control { flex-wrap: wrap }`）。
+颜色与圆角全部走 DSH 主题 token（无插件私有色值）：`--dsw-alias-bg-module-platform`、`--dsw-alias-bg-overlay`、`--dsw-alias-border-l2`、`--dsw-alias-border-l4`（有 l2 兜底）、`--dsw-alias-brand-primary`、`--dsw-alias-interactive-bg-hover`、`--dsw-alias-label-primary`、`--dsw-alias-label-secondary`、`--dsw-alias-label-tertiary`、`--dsw-alias-state-business-primary`（`--dsw-focus-ring-color` 的兜底）、`--dsw-alias-state-error-primary`、`--dsw-alias-state-success-secondary`、`--dsw-alias-border-l3`、`--dsw-alias-switch-thumb`、`--dsw-alias-label-primary-foreground`、`--dsw-alias-settings-card-stroke` / `--dsw-alias-settings-card-fill`（有 l2 / module-platform 兜底）、`--dsw-elevation-prominent`、`--dsw-radius-sm`、`--dsw-radius-md`、`--dsw-radius-xl`；提示的底部位置用 `--dsh-composer-height`（缺省 152px）。`prefers-reduced-motion: reduce` 时去掉提示动画。窄于 560px 时行允许换行（`.rowText { min-width: 120px }`、`.control { flex-wrap: wrap }`）。
 
 ### 9.3 i18n
 
