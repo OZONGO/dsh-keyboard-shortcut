@@ -12,6 +12,16 @@
  * `ctx.shortcuts.edit`, and the registry delivers the key. Nothing in this
  * package listens for a shortcut key itself.
  *
+ * DSH 0.4.0 extends a binding with an optional `secondCode` for a two-key
+ * chord and publishes fixed actions through `ctx.shortcuts.fixedCatalog`.
+ * {@link normalizeBinding} mirrors the registry's canonical shape — both codes
+ * sorted, `primary` expanded, modifiers ordered `control, alt, shift, meta` —
+ * while code validation stays with the registry: an unknown or duplicate code
+ * makes `ctx.shortcuts.describeBinding` throw, which the page classifies as
+ * `unsupported-key`. This plugin supports the 0.4.x line only; the older
+ * fallback delivery path below is historical context, not a compatibility
+ * branch.
+ *
  * That was not always true. Until DSH 0.3.0 the packaged Desktop window carried
  * no `html[data-platform]` marker, so the registry classified a real desktop
  * application as `web:<os>`, its `desktop:*` defaults never resolved, and the
@@ -89,17 +99,23 @@ export const DEFAULTED_COMMANDS = Object.keys(DEFAULT_BINDINGS)
  *
  * @param binding - A recorded binding, or `null`.
  * @param platform - `windows`, `macos`, or `linux`.
- * @returns The normalized binding, or `null` for "unbound".
+ * @returns The normalized binding (`secondCode` preserved and both codes
+ * sorted, `primary` expanded, modifiers ordered), or `null` for "unbound".
+ * Unsupported and duplicate codes are left for `ctx.shortcuts.describeBinding`
+ * to reject rather than being silently dropped here.
  */
 export function normalizeBinding(binding, platform) {
   if (binding === null || binding === undefined) return null
+  const codes = [binding.code, ...(binding.secondCode === undefined ? [] : [binding.secondCode])]
+  codes.sort()
   const expanded = new Set(
     (Array.isArray(binding.modifiers) ? binding.modifiers : []).map((modifier) =>
       modifier === 'primary' ? (platform === 'macos' ? 'meta' : 'control') : modifier
     )
   )
   return {
-    code: binding.code,
+    code: codes[0],
+    ...(codes[1] === undefined ? {} : { secondCode: codes[1] }),
     modifiers: MODIFIER_ORDER.filter((modifier) => expanded.has(modifier))
   }
 }

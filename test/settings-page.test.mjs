@@ -26,7 +26,14 @@ import { describe, it } from 'node:test'
 import { createElement as h } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-import { createSettingsPage, describeFailure, injectStyles, matchesQuery, STYLESHEET } from '../src/client/settings-page.js'
+import {
+  createSettingsPage,
+  describeFailure,
+  injectStyles,
+  makeRecorder,
+  matchesQuery,
+  STYLESHEET
+} from '../src/client/settings-page.js'
 
 /** The class prefix the page uses for its rows. */
 const ROW = 'dshKbd_row'
@@ -76,15 +83,27 @@ function serviceFor(options = {}) {
       { id: 'nav.keyboard-shortcut.previous', label: 'Go to the previous input', keys: ['PgUp'], hint: 'Read directly.' },
       { id: 'nav.keyboard-shortcut.next', label: 'Go to the next input', keys: ['PgDn'], hint: 'Read directly.' }
     ]
+  const fixedCatalog = options.fixedCatalog ?? []
   const writes = []
   const saved = options.saved ?? { status: 'saved' }
   const service = {
     writes,
+    platform: options.platform ?? 'windows',
+    runtime: options.runtime ?? 'desktop',
     ownedCommandIds: new Set((options.owned ?? [ownedRow()]).map((row) => row.id)),
     ownedRows: () => options.owned ?? [ownedRow()],
-    foreignRows: () => options.foreign ?? [],
+    foreignRows: () => [
+      ...(options.foreign ?? []),
+      ...fixedCatalog.map((row) => ({
+        id: row.id,
+        label: row.label,
+        keys: Array.isArray(row.keys) ? row.keys : []
+      }))
+    ],
     getCatalog: () => options.catalog ?? [],
     subscribeCatalog: () => () => {},
+    getFixedCatalog: () => fixedCatalog,
+    subscribeFixedCatalog: () => () => {},
     getPrefs: () => prefs,
     subscribePrefs: () => () => {},
     setPref: (key, value) => {
@@ -357,6 +376,195 @@ describe('settings page rendering', () => {
     assert.doesNotMatch(unbound, />t:row\.remove</u)
   })
 
+  it('lists fixed actions from the fixed catalog as read-only reference rows', () => {
+    const markup = render(
+      serviceFor({
+        owned: [],
+        foreign: [],
+        fixedCatalog: [
+          { id: 'fixed.slash', label: 'Slash command menu', keys: ['/'], bindings: [], group: 'menus' }
+        ]
+      })
+    )
+    assert.match(markup, /Slash command menu/u)
+    assert.ok(markup.includes('/'), 'the fixed key label must render')
+    assert.doesNotMatch(markup, /t:row\.change/u, 'a fixed action must be read-only')
+  })
+
+  it('resolves a fixed-action conflict id to its readable fixed label', () => {
+    const markup = render(
+      serviceFor({
+        owned: [ownedRow({ conflicts: ['fixed.slash'] })],
+        catalog: [],
+        fixedCatalog: [
+          { id: 'fixed.slash', label: 'Slash command menu', keys: ['/'], bindings: [], group: 'menus' }
+        ],
+        describeBinding: () => ({ keys: [], conflicts: ['fixed.slash'] })
+      })
+    )
+    assert.match(markup, /t:row\.conflict\(\{&quot;ids&quot;:&quot;Slash command menu&quot;\}\)/u)
+    assert.doesNotMatch(markup, /fixed\.slash/u, 'the raw fixed id must not leak into the conflict text')
+  })
+
+})
+
+/**
+ * Build a keyboard-event double for the recorder.
+ *
+ * @param code - Physical key code.
+ * @param options - Event fields.
+ * @returns The event plus prevention counters.
+ */
+function keyEvent(code, options = {}) {
+  const calls = { prevented: 0, stopped: 0 }
+  return {
+    code,
+    key: options.key ?? code,
+    ctrlKey: options.ctrlKey === true,
+    altKey: options.altKey === true,
+    shiftKey: options.shiftKey === true,
+    metaKey: options.metaKey === true,
+    repeat: options.repeat === true,
+    preventDefault() {
+      calls.prevented += 1
+    },
+    stopPropagation() {
+      calls.stopped += 1
+    },
+    calls
+  }
+}
+
+describe('shortcut recorder', () => {
+  /**
+   * Build a recorder plus its recorded commits and cancels.
+   *
+   * @param desktopChords - Whether the desktop chord rules apply.
+   * @returns The recorder and recorded callbacks.
+   */
+  function recorderFor(desktopChords) {
+    const commits = []
+    const cancels = []
+    const recorder = makeRecorder({
+      onCommit: (binding, message) => commits.push({ binding, message }),
+      onCancel: () => cancels.push(true),
+      t: (key) => key,
+      desktopChords
+    })
+    return { recorder, commits, cancels }
+  }
+
+  it('Web/Linux still requires a modifier and commits on keydown', () => {
+    const { recorder, commits, cancels } = recorderFor(false)
+    const bare = keyEvent('KeyE')
+    recorder.keydown(bare)
+    assert.deepEqual(commits, [{ binding: undefined, message: 'row.needsModifier' }])
+    assert.equal(bare.calls.prevented, 1)
+    assert.equal(bare.calls.stopped, 1)
+
+    const second = recorderFor(false)
+    const combo = keyEvent('KeyE', { ctrlKey: true })
+    second.recorder.keydown(combo)
+    assert.deepEqual(second.commits, [{ binding: { code: 'KeyE', modifiers: ['control'] }, message: undefined }])
+    assert.deepEqual(cancels, [])
+  })
+
+  it('Desktop Windows/macOS commits a bare key on keyup, not keydown', () => {
+    const { recorder, commits } = recorderFor(true)
+    const down = keyEvent('KeyE')
+    recorder.keydown(down)
+    assert.equal(commits.length, 0, 'the keydown only starts the gesture')
+    assert.equal(down.calls.prevented, 1)
+    assert.equal(down.calls.stopped, 1)
+
+    const up = keyEvent('KeyE')
+    recorder.keyup(up)
+    assert.deepEqual(commits, [{ binding: { code: 'KeyE', modifiers: [] }, message: undefined }])
+    assert.equal(up.calls.prevented, 1)
+    assert.equal(up.calls.stopped, 1)
+  })
+
+  it('Desktop commits an overlapping two-key chord when the first key is released', () => {
+    const { recorder, commits } = recorderFor(true)
+    recorder.keydown(keyEvent('ControlLeft', { ctrlKey: true }))
+    recorder.keydown(keyEvent('KeyK', { ctrlKey: true }))
+    recorder.keydown(keyEvent('KeyC', { ctrlKey: true }))
+    assert.equal(commits.length, 0)
+    recorder.keyup(keyEvent('KeyK', { ctrlKey: true }))
+    assert.deepEqual(commits, [
+      {
+        binding: { code: 'KeyK', secondCode: 'KeyC', modifiers: ['control'] },
+        message: undefined
+      }
+    ])
+    recorder.keyup(keyEvent('KeyC', { ctrlKey: true }))
+    assert.equal(commits.length, 1, 'a second keyup must not commit again')
+  })
+
+  it('Desktop treats sequential presses as a single-key binding', () => {
+    const { recorder, commits } = recorderFor(true)
+    recorder.keydown(keyEvent('KeyK'))
+    recorder.keyup(keyEvent('KeyK'))
+    assert.deepEqual(commits, [{ binding: { code: 'KeyK', modifiers: [] }, message: undefined }])
+    recorder.keydown(keyEvent('KeyC'))
+    recorder.keyup(keyEvent('KeyC'))
+    assert.equal(commits.length, 1, 'the recorder is finished after the first release')
+  })
+
+  it('Desktop keeps the chord pending when the second key is released first', () => {
+    const { recorder, commits } = recorderFor(true)
+    recorder.keydown(keyEvent('KeyK', { altKey: true }))
+    recorder.keydown(keyEvent('KeyC', { altKey: true }))
+    recorder.keyup(keyEvent('KeyC', { altKey: true }))
+    assert.equal(commits.length, 0)
+    recorder.keyup(keyEvent('KeyK', { altKey: true }))
+    assert.deepEqual(commits, [
+      { binding: { code: 'KeyK', secondCode: 'KeyC', modifiers: ['alt'] }, message: undefined }
+    ])
+  })
+
+  it('Desktop refuses a third non-modifier key and reports why', () => {
+    const { recorder, commits } = recorderFor(true)
+    recorder.keydown(keyEvent('KeyK'))
+    recorder.keydown(keyEvent('KeyC'))
+    const third = keyEvent('KeyD')
+    recorder.keydown(third)
+    assert.deepEqual(commits, [{ binding: undefined, message: 'row.tooManyKeys' }])
+    assert.equal(third.calls.prevented, 1)
+    assert.equal(third.calls.stopped, 1)
+    recorder.keyup(keyEvent('KeyK'))
+    assert.equal(commits.length, 1)
+  })
+
+  it('Desktop ignores modifier-only presses and auto-repeat', () => {
+    const { recorder, commits } = recorderFor(true)
+    recorder.keydown(keyEvent('ControlLeft', { ctrlKey: true }))
+    recorder.keyup(keyEvent('ControlLeft', { ctrlKey: true }))
+    assert.equal(commits.length, 0)
+
+    recorder.keydown(keyEvent('KeyK', { ctrlKey: true }))
+    const repeat = keyEvent('KeyK', { ctrlKey: true, repeat: true })
+    recorder.keydown(repeat)
+    assert.equal(repeat.calls.prevented, 1)
+    assert.equal(repeat.calls.stopped, 1)
+    recorder.keyup(keyEvent('KeyK', { ctrlKey: true }))
+    assert.equal(commits.length, 1)
+  })
+
+  it('Escape and Tab cancel recording', () => {
+    const first = recorderFor(true)
+    const escape = keyEvent('Escape', { key: 'Escape' })
+    first.recorder.keydown(escape)
+    assert.deepEqual(first.cancels, [true])
+    assert.equal(escape.calls.prevented, 1)
+    assert.equal(escape.calls.stopped, 1)
+
+    const second = recorderFor(true)
+    const tab = keyEvent('Tab', { key: 'Tab' })
+    second.recorder.keydown(tab)
+    assert.deepEqual(second.cancels, [true])
+    assert.equal(tab.calls.prevented, 0, 'Tab stays a navigation key')
+  })
 })
 
 /**

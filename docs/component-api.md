@@ -10,7 +10,7 @@
 - 没有 JSX。所有组件都用 `import { createElement as h } from 'react'` 的 `h(...)` 调用；唯一的 React 依赖是 `require('react')`，由 DSH 的浏览器模块表提供（peer `^19.3.1`）。bundle 把 `react`、`react-dom`、`react/jsx-runtime`、`@deepseek-ai/*` 都标为 external，当前源码只实际 import 了 `react`。
 - 用到的 hooks：`useState`、`useEffect`、`useMemo`、`useCallback`、`useSyncExternalStore`（只在 `settings-page.js` 与 `notices.js`）。
 - 客户端全部接线在 `apply(ctx)` 里；`ctx.effect` 注册的监听/订阅和 `ctx.slots.inject` 的插槽注册都随插件卸载而释放。
-- `inject = ['slots', 'locale', 'shortcuts']`。其余服务（`uiSession`、`sessions`、`remote`、`remote.permissionPresets`、`modelDirectories`、`sidebarRight`）在需要时通过 `ctx.get(name)` 取；缺席时对应命令报告 `blocked` 或提示「不可用」，激活本身不解引用它们。
+- `inject = ['slots', 'locale', 'shortcuts']`。其余服务（`uiSession`、`sessions`、`remote`、`remote:permissionPresets`、`connection`、`settingsNavigation`、`modelDirectories`、`sidebarRight`）在需要时通过 `ctx.get(name)` 取；缺席时对应命令报告 `blocked` 或提示「不可用」，激活本身不解引用它们。
 - 模块表：
 
 | 文件 | 作用 | 主要导出 |
@@ -20,12 +20,12 @@
 | [src/client/notices.js](../src/client/notices.js) | 操作提示 store + `shell.overlay` 组件 | `createNotices`、`createNoticeOverlay`、`NOTICE_CSS`、`NOTICE_STYLESHEET` |
 | [src/client/icons.js](../src/client/icons.js) | 设置导航图标 | `KeyboardIcon`、`ICON_MEDIUM_STROKE` |
 | [src/client/styles.js](../src/client/styles.js) | 引用计数的 `<style>` 生命周期 | `retainStylesheet` |
-| [src/client/slots.js](../src/client/slots.js) | 读取 slot ledger 的防御性工具 | `entries`、`findSectionEntry`、`labelText` |
+| [src/client/slots.js](../src/client/slots.js) | 设置页共用的 slot label 解析器 | `labelText` |
 | [src/client/prefs.js](../src/client/prefs.js) | 两项设备本地偏好 | `STORAGE_KEY`、`DEFAULTS`、`readPrefs`、`createPrefs` |
 | [src/client/platform.js](../src/client/platform.js) | 设备档位 | `readPlatform` |
 | [src/client/bindings.js](../src/client/bindings.js) | 默认绑定、修饰键规范化 | `DEFAULT_BINDINGS`、`DEFAULTED_COMMANDS`、`normalizeBinding`、`MODIFIER_ORDER` |
-| [src/client/locales.js](../src/client/locales.js) | en/zh 字典（各 68 个 key） | `NS`、`en`、`zh` |
-| [src/client/open-settings.js](../src/client/open-settings.js) | 打开设置页、Ctrl+/ 接管 | `SECTION_ID`、`OPEN_COMMAND_ID`、`openShortcutSection`、`reconcileShortcutKey`、`BUILTIN_COMMAND_ID`、`SHORTCUT_BINDING` |
+| [src/client/locales.js](../src/client/locales.js) | en/zh 字典（各 70 个 key） | `NS`、`en`、`zh` |
+| [src/client/open-settings.js](../src/client/open-settings.js) | 打开设置页、Ctrl+/ 接管、关闭参考面板 | `SECTION_ID`、`OPEN_COMMAND_ID`、`openShortcutSection`、`closeShortcutReference`、`reconcileShortcutKey`、`BUILTIN_COMMAND_ID`、`SHORTCUT_BINDING` |
 | [src/client/permission-cycle.js](../src/client/permission-cycle.js) | 权限模式目录与循环 | `readPermissionMode`、`createPermissionCatalog`、`cyclePermissionMode`、`permissionLabel`、`PERMISSION_CUSTOM`、`PERMISSION_PROJECTION` |
 | [src/client/effort-step.js](../src/client/effort-step.js) | 思考强度步进 | `readSelection`、`stepEffort`、`MODEL_SELECTION` |
 | [src/client/prompt-nav.js](../src/client/prompt-nav.js) | PgUp/PgDn 轮次导航 | `navigateInput`、`MARK_PITCH_PX`、`RAIL_INSET_PX`、`TURN_ROW_SELECTOR` |
@@ -49,7 +49,7 @@
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": { "inject": [], "platform": "web" }
   },
-  "engines": { "dsh": "^0.3.0-rc.1", "node": ">=24.22.3" },
+  "engines": { "dsh": "^0.4.0-rc.1", "node": "^24.22.3 || >=26.13.1" },
   "peerDependencies": { "react": "^19.3.1" }
 }
 ```
@@ -80,7 +80,7 @@ window.__ModuleLoader__.load({
 | 顺序 | 步骤 | 说明 |
 | --- | --- | --- |
 | 1 | locale | `ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'keyboard-shortcut: dictionaries')`；`const t = ctx.locale.bind(NS)`；`sectionLabel = () => t('nav.title')` |
-| 2 | 设备档位 | `const platform = readPlatform()`（只用于排序/规范化，不再用来分类窗口） |
+| 2 | 设备档位 | `const platform = ctx.shortcuts.platform ?? readPlatform()`；`const runtime = ctx.shortcuts.runtime ?? 'web'`（0.4.0 服务直接发布分类结果） |
 | 3 | 偏好 | `const prefs = createPrefs(safeStorage())`；`window.addEventListener('storage', onStorage)` 调 `prefs.adopt(event)`，effect 里移除 |
 | 4 | 提示 | `const notices = createNotices()`；`ctx.effect` 里 `dispose()`；注册 `shell.overlay` 插槽 |
 | 5 | 权限目录 | `const permissionCatalog = createPermissionCatalog(ctx)`；`ctx.effect` 里 `dispose()` |
@@ -88,10 +88,10 @@ window.__ModuleLoader__.load({
 | 7 | 注册命令 | 六个 `ctx.shortcuts.register(command)`，每个都包在 `ctx.effect` 里并单独 try/catch；冲突只 `warn` 并跳过该命令 |
 | 8 | 翻页键 | `ctx.effect(() => ctx.shortcuts.observeFixedInput(...), 'keyboard-shortcut: prompt navigation')` |
 | 9 | 输入框重映射 | `doc` 存在时 `ctx.effect(() => installComposerKeys(doc, () => prefs.getSnapshot().optimizeComposerKeys === true))` |
-| 10 | 设置页 service | `createService({ ctx, prefs, platform, t, warn, catalogById, describe })` |
+| 10 | 设置页 service | `createService({ ctx, prefs, platform, runtime, t, warn, catalogById, describe })` |
 | 11 | 设置页插槽 | `ctx.slots.inject('settings.section', () => ctx.slots.register(…, createSettingsPage(service)))` |
 | 12 | 导航图标插槽 | `ctx.slots.inject('settings.section.icon', () => ctx.slots.register({ name, id: SECTION_ID }, KeyboardIcon))` |
-| 13 | Ctrl+/ | 订阅 prefs 的变化；`wanted` 为真时初始 `reconcileWhenReady(0)`（`RECONCILE_ATTEMPTS = 20`，attempt 从 0 起算，间隔 250ms） |
+| 13 | Ctrl+/ | 订阅 prefs 的变化；`wanted` 为真时初始 `reconcileWhenReady(0)`（`RECONCILE_ATTEMPTS = 20`，attempt 从 0 起算，间隔 250ms）；同时订阅 `ctx.shortcuts.catalog`，晚到的 `shortcuts.open` 出现后重新协调 |
 
 常量：`SECTION_ORDER = 5`、`RECONCILE_ATTEMPTS = 20`、`RECONCILE_DELAY_MS = 250`、`WRITE_ATTEMPTS = 4`、`REGIONS = ['page', 'editable']`。
 
@@ -99,7 +99,7 @@ window.__ModuleLoader__.load({
 
 | slot | 注册 options | 组件 | 说明 |
 | --- | --- | --- | --- |
-| `settings.section` | `{ name, id: 'keyboard-shortcut', order: 5, label: () => t('nav.title'), locale: 'keyboard-shortcut' }` | `KeyboardShortcutPage`（`createSettingsPage(service)` 的返回值） | 设置页，排在「通用」之后。`t` 来自注册里的 `locale`；DSH 0.3 通过 `settings.section.view` 工厂传入 owner props `{ close }`，本页没有使用 |
+| `settings.section` | `{ name, id: 'keyboard-shortcut', order: 5, label: () => t('nav.title'), locale: 'keyboard-shortcut' }` | `KeyboardShortcutPage`（`createSettingsPage(service)` 的返回值） | 设置页，排在「通用」之后。`t` 来自注册里的 `locale`；DSH 0.4.0 通过 `settings.section.view` 工厂传入 owner props `{ close }`，本页没有使用 |
 | `settings.section.icon` | `{ name, id: 'keyboard-shortcut' }` | `KeyboardIcon` | 导航行图标；`id` 必须等于目标 section 的 id。owner props 是 `{ size: 16, active }`，组件只读 `size`；没有注册时壳层回退默认齿轮 |
 | `shell.overlay` | `{ name: 'shell.overlay', id: 'keyboard-shortcut-notices', order: 100 }` | `KeyboardShortcutNotices`（`createNoticeOverlay(notices)` 的返回值） | 全窗口浮层提示，无 owner props |
 
@@ -111,13 +111,15 @@ window.__ModuleLoader__.load({
 
 | 服务 | 获取方式 | 本插件读取的成员 | 缺失时 |
 | --- | --- | --- | --- |
-| `slots` | 注入 | `inject`、`register`、`entries` | 无法挂载 |
+| `slots` | 注入 | `inject`、`register` | 无法挂载 |
 | `locale` | 注入 | `register(NS, {en, zh})`、`bind(NS)` | 无法挂载 |
-| `shortcuts` | 注入 | `register`、`observeFixedInput`、`catalog.{getSnapshot,subscribe}`、`config.getSnapshot`、`edit`、`describeBinding`、`recording` | 无法挂载 |
+| `shortcuts` | 注入 | `platform`、`runtime`、`register`、`observeFixedInput`、`catalog.{getSnapshot,subscribe}`、`fixedCatalog.{getSnapshot,subscribe}`、`config.getSnapshot`、`edit`、`describeBinding`、`recording` | 无法挂载 |
 | `uiSession` | `ctx.get('uiSession')` | `adapter.current.getSnapshot()?.key` → 当前 session id | 退回 `sessions.list` 的第一个 id；再没有就报告无会话 |
 | `sessions` | `ctx.get('sessions')` | `binding(id)?.session`、`list.getSnapshot().byId`、`subagentAddress(id)` | 相关命令 blocked / 跳过 |
 | `remote` | `ctx.get('remote')` | `$on('permission-presets/catalog-changed', cb)` | 权限目录不自动刷新；`load()` 仍可读取 |
-| `remote.permissionPresets` | `ctx.get('remote.permissionPresets')` | `catalog()` | 权限模式不可用 |
+| `remote:permissionPresets` | `ctx.get('remote:permissionPresets')` | `catalog()` | 权限模式不可用 |
+| `connection` | `ctx.get('connection')` | `generation.subscribe(cb)` | 不跟随重新连接刷新权限目录 |
+| `settingsNavigation` | `ctx.get('settingsNavigation')` | `open({ section })` | 设置外壳未挂载，返回 `false` |
 | `modelDirectories` | `ctx.get('modelDirectories')` | `directoryFor(sessionId)` → `{ load(), store.getSnapshot(), select() }` | 思考强度 blocked |
 | `sidebarRight` | `ctx.get('sidebarRight')` | `mounted.getSnapshot()`、`openTabs.getSnapshot()`、`isExpanded()`、`toggleExpanded()`、`focus(tabId)`、`openTab(kind, { params })` | 状态页 blocked |
 | `logger` | `ctx.logger?.warn` | 仅用于告警 | 回退 `console.warn` |
@@ -133,7 +135,7 @@ window.__ModuleLoader__.load({
 ### 3.2 `t` 与 locale
 
 - `NS = 'keyboard-shortcut'`；`t = ctx.locale.bind(NS)`；`t(key, params?)`。
-- 字典在 [src/client/locales.js](../src/client/locales.js)，`en` / `zh` 各 68 个 key；`test/locales.test.mjs` 校验 key 集合、非空字符串和占位符集合一致。
+- 字典在 [src/client/locales.js](../src/client/locales.js)，`en` / `zh` 各 70 个 key；`test/locales.test.mjs` 校验 key 集合、非空字符串和占位符集合一致。
 - 占位符：`{name}`、`{ids}`、`{direction}`、`{label}`。调用示例：`t('toast.permission', { name })`、`t('row.conflict', { ids })`、`t('row.edit', { label })`。
 - `sectionLabel` 是 thunk（`() => t('nav.title')`），让 ledger 在切换语言时重新读取；命令的 `label: () => t(labelKey)` 同理。
 - 设置页组件里的 `t` 由插槽 `locale: NS` 作为标准 props 注入；组件外（`fixedKeys()`、`report` 以及各 action 里的 `notices.show(t(...))`）用闭包里的 `t`。
@@ -209,13 +211,14 @@ KeyboardShortcutPage
 
 - 订阅：
   - `catalog = useSyncExternalStore(service.subscribeCatalog, service.getCatalog, service.getCatalog)`
+  - `fixedCatalog = useSyncExternalStore(service.subscribeFixedCatalog, service.getFixedCatalog, service.getFixedCatalog)`
   - `prefs = useSyncExternalStore(service.subscribePrefs, service.getPrefs, service.getPrefs)`
-  - 两个 `getServerSnapshot` 都传了，`react-dom/server` 的静态渲染测试依赖它。
+  - 三个 `getServerSnapshot` 都传了，`react-dom/server` 的静态渲染测试依赖它。
 - 本地 state：`recordingId`、`query`（默认 `''`）、`referenceOpen`（默认 `false`）；`searchRef`、`referenceId = useId()`。
 - Effect：
   - 挂载时 `injectStyles(document)`，返回 `retainStylesheet` 的释放函数（卸载移除 `<style>`）。
   - `[recordingId]`：`void service.setRecording(recordingId !== undefined)`；cleanup 在 `recordingId !== undefined` 时 `void service.setRecording(false)`。
-- 派生（`useMemo`）：`rows = service.ownedRows()`、`others = service.foreignRows()`（都依赖 `catalog, prefs, service`）、`fixed = service.fixedKeys()`（依赖 `service, t`）。`labelsById` 从 `catalog` 与 `rows` 的 `labelText` 建 id→label 的 Map，`nameOf = useCallback(id => labelsById.get(id) ?? id)`。
+- 派生（`useMemo`）：`rows = service.ownedRows()`、`others = service.foreignRows()`（依赖 `catalog, fixedCatalog, prefs, service`）、`fixed = service.fixedKeys()`（依赖 `service, t`）。`labelsById` 从 `catalog`、`rows` 与 `fixedCatalog` 的 `labelText` 建 id→label 的 Map，`nameOf = useCallback(id => labelsById.get(id) ?? id)`。`desktopChords = service.runtime === 'desktop' && (platform === 'windows' || platform === 'macos')`。
 - 过滤：`filtering = query.trim() !== ''`；`shownRows / shownFixed / shownOthers` 用 `matchesQuery(row, query)`；`totalMatches` 为三者之和。过滤中隐藏输入行为区与展开按钮；`hidden` 属性为 `!filtering && !referenceOpen`，所以搜索时应用快捷键参考自动展开。`totalMatches === 0` 时只有 `search.empty`。
 - 渲染顺序：
   1. `header`：`h2.dshKbd_title` = `t('page.title')`；`modifiedCount > 0` 时 `span.dshKbd_modified` = `t('page.modified', { count })`；`p.dshKbd_intro` = `t('page.description')`。
@@ -237,7 +240,7 @@ KeyboardShortcutPage
 | `recordingId` | 当前录制行 id，或 `undefined` |
 | `setRecordingId` | `(id \| undefined) => void`，进入/退出录制 |
 | `save` | `service.saveBinding`：`(id, binding \| 'reset' \| 'clear') => Promise<Outcome>` |
-| `describeBinding` | `(binding) => { issue, conflicts }`，候选组合检查 |
+| `describeBinding` | `(binding) => { binding, issue, conflicts }`，候选组合检查 |
 | `nameOf` | `(id) => string`，把冲突 id 解析为目录 label（找不到回退 id） |
 
 - 本地 state：`feedback: { tone: 'ok' \| 'error', text } \| undefined`、`busy: boolean`；`rowButtonRef` 与 `wasActive` ref 用于把焦点还给行。
@@ -247,7 +250,7 @@ KeyboardShortcutPage
 - `commit(binding, message?)`：`setRecordingId(undefined)`；有 `message` 时 `setFeedback({tone:'error', text: message})` 并返回；否则 `setBusy(true)` → `finish(await save(row.id, binding))` → `setBusy(false)`。`finish`：`saved` → `{tone:'ok', text: t('row.saved')}`；否则 `{tone:'error', text: describeFailure(outcome, t, nameOf)}`。
 - `cancel()`：`setRecordingId(undefined)` + `setFeedback(undefined)`。
 - `run(operation)`：`save(row.id, 'reset' | 'clear')` 的同一 `finish` 路径；`busy` 时按钮 disabled。
-- `useEffect([active, commit, cancel, t])`：active 时在 window 的 capture 阶段 `addEventListener('keydown', handler, true)`，cleanup 移除。
+- `useEffect([active, commit, cancel, t, desktopChords])`：active 时在 window 的 capture 阶段注册 `recorder.keydown`；`desktopChords` 时同时注册 `recorder.keyup`，cleanup 一起移除。
 - `useEffect([active, recordingId])`：录制结束且没有别的行在录制时 `rowButtonRef.current?.focus()`（保存、Esc、Tab 取消后焦点回到行）；切到另一行时由那一行的「取消」`autoFocus` 接管。
 - `useEffect([active, cancel])`：active 时在 document 的 capture 阶段监听 `focusin`；焦点移到行外（例如点搜索框）就 `cancel()`，让那个输入框接收键入而不是把字符录成组合键。
 - 渲染：
@@ -259,14 +262,12 @@ KeyboardShortcutPage
     - `row.modified === true && !active` → 「恢复默认」按钮（`t('row.restore')`，`aria-label=t('row.restoreLabel', {label})`，`save(row.id, 'reset')`）。
     - `row.binding != null && !active` → 「清除」按钮（`t('row.remove')`，`aria-label=t('row.removeLabel', {label})`，`save(row.id, 'clear')`）。
 
-`makeRecorder({ onCommit, onCancel, t })` 返回的 handler：
+`makeRecorder({ onCommit, onCancel, t, desktopChords = false })` 返回 `{ keydown, keyup }`：
 
-- `Escape` → `preventDefault()`、`stopPropagation()`、`onCancel()`。
-- `Tab` → `onCancel()`，但不 `preventDefault()`（Tab 是导航，不是组合键）。
-- `MODIFIER_CODES`（`ShiftLeft/Right`、`ControlLeft/Right`、`AltLeft/Right`、`MetaLeft/Right`）→ 忽略。
-- `event.repeat` → `preventDefault()`、`stopPropagation()` 并忽略（按住键不会重复提交）。
-- 其他 keydown → `preventDefault()`、`stopPropagation()`；按 `control, alt, shift, meta` 的顺序收集 `event.ctrlKey` / `altKey` / `shiftKey` / `metaKey`（**字面量**，不写 `primary`）。
-- 没有修饰键 → `onCommit(undefined, t('row.needsModifier'))`；否则 `onCommit({ code: event.code, modifiers })`。
+- `Escape` → `preventDefault()`、`stopPropagation()`、`onCancel()`；`Tab` → `onCancel()` 但不 `preventDefault()`。
+- `MODIFIER_CODES` 仅修饰键 → 忽略；`event.repeat` → 阻止并忽略。
+- Web/Linux（`desktopChords = false`）：keydown 立即提交；按 `control, alt, shift, meta` 收集字面量修饰键；没有修饰键 → `onCommit(undefined, t('row.needsModifier'))`；否则 `onCommit({ code: event.code, modifiers })`。
+- Windows/macOS Desktop（`desktopChords = true`）：keydown 记录一个或两个不同非修饰键和当时修饰键；第三个非修饰键 → `onCommit(undefined, t('row.tooManyKeys'))`；在第一个按下的非修饰键 keyup 时提交 `{ code, secondCode?, modifiers }`（0 个修饰键也允许）；只按修饰键不提交，第二个键先释放后仍保持待定。
 
 `describeFailure(outcome, t, nameOf = (id) => id)`：
 
@@ -317,7 +318,8 @@ KeyboardShortcutPage
 | --- | --- |
 | `ctx` | 客户端 context |
 | `prefs` | `createPrefs(...)` 的 store |
-| `platform` | `readPlatform()` → `'windows' \| 'macos' \| 'linux'` |
+| `platform` | `ctx.shortcuts.platform ?? readPlatform()` → `'windows' \| 'macos' \| 'linux'` |
+| `runtime` | `ctx.shortcuts.runtime ?? 'web'` → `'desktop' \| 'web'` |
 | `t` | `ctx.locale.bind(NS)` |
 | `warn` | `(message, error) => void` |
 | `catalogById` | `() => Map<id, catalog row>` |
@@ -328,13 +330,15 @@ KeyboardShortcutPage
 | 成员 | 说明 |
 | --- | --- |
 | `ownedCommandIds` | `Set(OWNED_COMMANDS)`；页面目前不读（§11） |
+| `platform` / `runtime` | 注册表分类的设备平台与运行壳，用于选择 Desktop 双键录制规则 |
 | `fixedKeys()` | `NAV_KEYS.map(key => ({ id: key.id, label: t(key.labelKey), keys: [key.cap] }))` |
 | `ownedRows()` | `OWNED_COMMANDS.map(ownedRow)`（`open` 最先，其后按 `DEFAULTED_COMMANDS` 的顺序，不再按 id 排序） |
-| `foreignRows()` | `ctx.shortcuts.catalog.getSnapshot()` 去掉 `OWNED_COMMANDS`，按 id 排序，原样返回目录行 |
+| `foreignRows()` | `ctx.shortcuts.catalog.getSnapshot()` 去掉 `OWNED_COMMANDS`，追加 `ctx.shortcuts.fixedCatalog` 的固定动作（映射为只读 `{ id, label, keys, aliases: [], binding: null, modified: false, issue: null, conflicts: [] }`），按 id 排序 |
 | `getCatalog` / `subscribeCatalog` | 直接转发 `ctx.shortcuts.catalog.getSnapshot` / `.subscribe` |
+| `getFixedCatalog` / `subscribeFixedCatalog` | 转发 `ctx.shortcuts.fixedCatalog.getSnapshot` / `.subscribe`，缺失时返回稳定空数组 / no-op |
 | `getPrefs` / `subscribePrefs` | 直接转发 `prefs.getSnapshot` / `prefs.subscribe` |
 | `setPref(key, value)` | `prefs.set(key, value)` |
-| `describeBinding(binding)` | 直接调用 `ctx.shortcuts.describeBinding(binding)`（可能抛） |
+| `describeBinding(binding)` | 直接调用 `ctx.shortcuts.describeBinding(binding)`（可能抛；返回值含 `binding/keys/issue/conflicts`） |
 | `saveBinding(id, binding \| 'reset' \| 'clear')` | 见下 |
 | `setRecording(active)` | `await ctx.shortcuts.recording(active)`；抛错时 `warn('could not change recording state', error)` 吞掉 |
 
@@ -344,7 +348,7 @@ owned row 的形状：
 {
   id: string,
   label: (() => string) | string,       // 目录行自带；目录里还没有该行时是 () => id
-  binding: { code, modifiers } | null,
+  binding: { code, secondCode?, modifiers } | null,
   keys: string[],                        // 已按平台格式化好的 keycap 标签
   modified: boolean,
   issue: 'reserved' | 'unsupported-browser' | 'modifier-required' | 'unsupported-key' | null,
@@ -359,9 +363,9 @@ owned row 的形状：
 1. `!OWNED_COMMANDS.includes(id)` → `{ status: 'not-owned' }`。
 2. `binding === 'reset'`：`catalogById().get(id)?.modified !== true` → `{ status: 'saved' }`（没有可重置的覆盖，不写）；否则 `writeEdit({ type: 'reset', id })`，非 saved 原样返回 `{ status: result.status }`。
 2b. `binding === 'clear'`：目录行的 `binding` 已是 `null`/`undefined` → `{ status: 'saved' }`（不写）；否则 `writeEdit({ type: 'set', id, binding: null })`，非 saved 原样返回 `{ status: result.status, issue: result.issue ?? undefined, conflicts: result.conflicts }`。
-3. `candidate = normalizeBinding(binding, platform)`；为 `null` → `{ status: 'refused', issue: 'modifier-required' }`；`candidate.modifiers.length === 0` → 同样。
-4. `const described = describe(candidate)`；`conflicts = described.conflicts.filter(v => v !== id)`；非空 → `{ status: 'refused', issue: 'conflict', conflicts }`；`described.issue !== null` → `{ status: 'refused', issue: described.issue }`。
-5. `writeEdit({ type: 'set', id, binding: candidate })`；`saved` → `{ status: 'saved' }`；否则 `{ status: result.status, issue: result.issue ?? undefined, conflicts: result.conflicts }`。
+3. `candidate = normalizeBinding(binding, platform)`；为 `null` → `{ status: 'refused', issue: 'unsupported-key' }`。不再在插件侧按 `modifiers.length === 0` 拒绝，交给 `describeBinding().issue` 按平台判断。
+4. `const described = describe(candidate)`（`describe` 返回 `{ binding, issue, conflicts }`）；`conflicts = described.conflicts.filter(v => v !== id)`；非空 → `{ status: 'refused', issue: 'conflict', conflicts }`；`described.issue !== null` → `{ status: 'refused', issue: described.issue }`。
+5. `writeEdit({ type: 'set', id, binding: described.binding ?? candidate })`（使用注册表返回的规范化绑定，保留 `secondCode` 与排序后的 code）；`saved` → `{ status: 'saved' }`；否则 `{ status: result.status, issue: result.issue ?? undefined, conflicts: result.conflicts }`。
 
 `writeEdit(edit)`：最多 `WRITE_ATTEMPTS = 4` 次循环——读 `ctx.shortcuts.config.getSnapshot()`；`status === 'loading'` 等 50ms 继续；`status === 'unreadable'` → `{ status: 'unreadable' }`；`await ctx.shortcuts.edit(edit, snapshot.revision)`；`status !== 'stale'` 原样返回；`stale` 继续下一轮；循环完返回 `{ status: 'stale' }`。
 
@@ -380,8 +384,9 @@ owned row 的形状：
   aliases,
   defaults: DEFAULT_BINDINGS[id] ?? {},
   regions: ['page', 'editable'],
-  modals: [],
-  resolve: () => {
+  modals: id === OPEN_COMMAND_ID ? ['settings', 'shortcuts'] : [],
+  resolve: (context) => {
+    if (id === OPEN_COMMAND_ID) return resolveOpen(context)
     const action = actions.get(id)
     if (action === undefined) return { status: 'blocked', reason: t('toast.noSession') }
     const blocked = action.available()
@@ -391,7 +396,7 @@ owned row 的形状：
 }
 ```
 
-- `resolve` 不读传入的 `ShortcutContext`。`regions` 不含 `terminal`，`modals: []` 表示 Web/Linux 下模态层会挡住它；Windows/macOS Desktop 的绑定由 DSH 的适配器优先处理。
+- 普通命令的 `resolve` 不读 `ShortcutContext`；`keyboard-shortcut.open` 的 `resolveOpen(context)` 会看 `context.modal`：`shortcuts` 时关闭参考面板，`settings`/`null` 时打开设置页，其他模态返回 `blocked`。`regions` 不含 `terminal`；`modals: []` 表示 Web/Linux 下模态层会挡住普通命令，Windows/macOS Desktop 的绑定由 DSH 的适配器优先处理。
 - `runAction(id)` 会再次检查 `available()`，有阻塞时 `notices.show(t(blocked))`；`run()` 包在 try/catch 里。
 
 命令表：
@@ -407,22 +412,22 @@ owned row 的形状：
 
 - `DEFAULT_BINDINGS` 只声明 desktop 档位。DSH 注册时会按全部六个 profile 校验默认值；Web 档位会被浏览器放行规则拒绝，所以 Web 窗口里这些命令「未绑定但可手动绑定」。
 - `control` 全部字面量写出，不用 `primary`：macOS 上 `primary` 是 Cmd，`Ctrl+Q` 会变成系统退出键。
-- `DEFAULTED_COMMANDS = Object.keys(DEFAULT_BINDINGS)`；`OWNED_COMMANDS = [OPEN_COMMAND_ID, ...DEFAULTED_COMMANDS]`；`normalizeBinding(binding, platform)` 展开 `primary`、按 `['control','alt','shift','meta']` 排序并去重；`MODIFIER_ORDER` 导出同一顺序。
+- `DEFAULTED_COMMANDS = Object.keys(DEFAULT_BINDINGS)`；`OWNED_COMMANDS = [OPEN_COMMAND_ID, ...DEFAULTED_COMMANDS]`；`normalizeBinding(binding, platform)` 保留 `secondCode` 并排序两个 code、展开 `primary`、按 `['control','alt','shift','meta']` 排序并去重；`MODIFIER_ORDER` 导出同一顺序。
 - DSH 的 code 白名单：`Key[A-Z]`、`Digit[0-9]`、`F1`–`F24`，加上 `Slash, Comma, Period, Backslash, Backquote, Minus, Equal, BracketLeft, BracketRight, Semicolon, Quote, Enter, Escape, Space, Tab, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight`；**不含 PageUp / PageDown**（见 §7.3）。
 
 ### 7.2 动作表 `actions`
 
 | id | `available()` 返回的阻塞 key | `run()` |
 | --- | --- | --- |
-| `keyboard-shortcut.cycle-permission` | 无 session → `toast.noSession` | `cyclePermissionMode(ctx, permissionCatalog, session)` 成功 → notice `toast.permission { name }`；失败 → `report(error, 'toast.permissionUnavailable')` |
-| `keyboard-shortcut.effort-down` | 无 session → `toast.noSession`；addressed subagent → `toast.effortUnavailable`；无 `modelDirectories` → `toast.effortUnavailable` | `stepEffort(ctx, sessionId, -1)` → notice `toast.effortDown { name }`；`effort-at-top` / `effort-at-bottom` → 对应 toast；其他错误 → `toast.effortUnavailable` |
+| `keyboard-shortcut.cycle-permission` | 无 session → `toast.noSession` | `cyclePermissionMode(ctx, permissionCatalog, session)` 返回 `{ status: 'applied', option }` → notice `toast.permission { name }`；`{ status: 'risky', option }` → `toast.permissionRisky { name }` 且不调用 `/permission`；失败 → `report(error, 'toast.permissionUnavailable')` |
+| `keyboard-shortcut.effort-down` | 无 session → `toast.noSession`；`one-shot` / `unknown` subagent → `toast.effortUnavailable`（`continuable` 允许）；无 `modelDirectories` → `toast.effortUnavailable` | `stepEffort(ctx, sessionId, -1)` → notice `toast.effortDown { name }`；`effort-at-top` / `effort-at-bottom` → 对应 toast；其他错误 → `toast.effortUnavailable` |
 | `keyboard-shortcut.effort-up` | 同上 | `stepEffort(ctx, sessionId, 1)` → `toast.effortUp { name }`；错误同上 |
 | `keyboard-shortcut.status-page` | 无 `sidebarRight` → `toast.sidebarUnavailable` | `openStatusPage(sidebar)`：`no-sidebar` → `toast.sidebarUnavailable`，`no-session` → `toast.noSession`，成功不提示 |
 | `keyboard-shortcut.toggle-todos` | 无 `document` → `toast.todoUnavailable` | `toggleTodoList(doc)`：`unavailable` → `toast.todoUnavailable` |
 | `keyboard-shortcut.open` | 永不阻塞 | `openShortcutSection(ctx, sectionLabel)`；失败 `warn('could not open the shortcut settings', error)` |
 
 - `report(error, fallbackKey)`：`error.code === 'effort-at-top'` → `toast.effortAtTop`，`'effort-at-bottom'` → `toast.effortAtBottom`；否则 `console.error`，有 fallbackKey 时 `notices.show(t(fallbackKey))`。
-- session 解析：`activeSessionId(ctx)` → `sessionFace(ctx, id)`；`effort` 的可用性检查还看 `sessions.binding(id) === undefined`、`sessions.subagentAddress?.(id) !== undefined`。
+- session 解析：`activeSessionId(ctx)` → `sessionFace(ctx, id)`；`effort` 的可用性检查还看 `sessions.binding(id) === undefined`、`sessions.subagentAddress?.(id)` 的 `mode !== 'continuable'`。
 
 ### 7.3 翻页键与 `observeFixedInput`
 
@@ -470,8 +475,9 @@ type ShortcutContext = { source?: 'keyboard'|'menu'|'iframe'|'webview'; region: 
 - `ctx.shortcuts.catalog`：`{ getSnapshot(), subscribe(listener) }`；快照是 `ShortcutCatalogEntry[]`。
 - `ctx.shortcuts.config.getSnapshot()`：`{ revision, sequence, document, status: 'loading'|'ready'|'unreadable', error, usingDefaults }`。
 - `ctx.shortcuts.edit(edit, revision)` → `Promise<ShortcutSaveResult>`：`{ status: 'saved'|'stale'|'unreadable'|'write-failed'|'not-ready'|'conflict', snapshot, issue?, conflicts? }`。本插件用 `{ type:'set', id, binding }`（`binding` 可以是 `null`，即清除）和 `{ type:'reset', id }`（不用 `reset-all`）。
-- `ctx.shortcuts.describeBinding(binding)` → `{ binding, keys, issue, conflicts }`；非法 code 会抛。`index.js` 的 `describe()` 包装后返回 `{ issue: described?.issue ?? null, conflicts: described?.conflicts ?? [] }`，抛错 → `{ issue: 'unsupported-key', conflicts: [] }`。
-- `ctx.shortcuts.recording(active)` → Promise；录制期间挂起原生键盘拦截。本插件不调用 `closeWindow`，不读 `stopSequenceMs` / `runtime` / `platform` / `fixedCatalog`。
+- `ctx.shortcuts.describeBinding(binding)` → `{ binding, keys, issue, conflicts }`；非法 code 会抛。`index.js` 的 `describe()` 包装后返回 `{ binding: described?.binding ?? null, issue: described?.issue ?? null, conflicts: described?.conflicts ?? [] }`，抛错 → `{ binding: null, issue: 'unsupported-key', conflicts: [] }`。`conflicts` 同时含可编辑命令和 `fixedCatalog` 的固定动作 id。
+- `ctx.shortcuts.fixedCatalog` → `{ getSnapshot(), subscribe(listener) }`；快照是 `ShortcutFixedCatalogEntry[]`（`{ id, label, keys, bindings, group }`）。
+- `ctx.shortcuts.recording(active)` → Promise；录制期间挂起原生键盘拦截。本插件不调用 `closeWindow` / `stopSequenceMs`，但使用 `runtime`、`platform` 与 `fixedCatalog`。
 
 `ShortcutCatalogEntry`（页面用到的字段）：
 
@@ -502,8 +508,8 @@ SHORTCUT_BINDING = { code: 'Slash', modifiers: ['primary'] }
 
 `reconcileShortcutKey(ctx, enabled)` 是幂等的（只写与目标状态不同的部分），返回值是**终态分类**：`'done'` / `'skipped'` / `'not-registered'` / `'unavailable'` / 其他写入状态（`'unreadable'`、`'conflict'`、`'stale'`…）。
 
-1. `rows = catalogById(ctx)` 为 `undefined` → `'unavailable'`；`mine = rows.get(OPEN_COMMAND_ID)` 不存在 → `'not-registered'`。
-2. `mineIsBound = isWantedBinding(mine)`、`builtinHolds = isWantedBinding(builtin)`；`isWantedBinding(row)` = `binding.code === 'Slash' && binding.modifiers.length === 1 && ['control','meta'].includes(binding.modifiers[0])`。
+1. `rows = catalogById(ctx)` 为 `undefined` → `'unavailable'`；`mine = rows.get(OPEN_COMMAND_ID)` 不存在或 `builtin = rows.get(BUILTIN_COMMAND_ID)` 不存在 → `'not-registered'`（0.4.0 内置命令可能晚注册，等到它出现再接管）。
+2. `mineIsBound = isWantedBinding(mine)`、`builtinHolds = isWantedBinding(builtin)`；`isWantedBinding(row)` = `binding.code === 'Slash' && binding.secondCode === undefined && binding.modifiers.length === 1 && ['control','meta'].includes(binding.modifiers[0])`。
 3. `enabled === false`：如果 `mine.modified !== true && builtin?.modified !== true` → `'done'`；否则先 `reset OPEN_COMMAND_ID`（失败返回其 status），若 `builtin?.modified === true` 再 `reset BUILTIN_COMMAND_ID`；成功 → `'done'`。**先释放自己的、再恢复内置的**，否则会瞬时冲突。
 4. `enabled === true`：
    - `mineIsBound && !builtinHolds` → `'done'`；
@@ -513,31 +519,31 @@ SHORTCUT_BINDING = { code: 'Slash', modifiers: ['primary'] }
    - → `'done'`。
 5. `writeShortcut(ctx, edit)`：`typeof ctx.shortcuts?.edit !== 'function'` → `'unavailable'`；否则最多 4 次：`config.status === 'loading'` 等 50ms 继续；`'unreadable'` 返回 `'unreadable'`；`edit(edit, snapshot.revision)` 为 `'saved'` 返回 `'saved'`，`'stale'` 重试，其他原样返回；循环完 `'stale'`。
 
-`apply` 里的使用方式：`let wanted = prefs.getSnapshot().takeOverShortcutKey === true`；`prefs.subscribe` 里 `wanted` 变了就 `void reconcileShortcutKey(ctx, next)`；启动时若 `wanted` 则 `reconcileWhenReady(0)` —— `reconcileShortcutKey` 返回 `'done'` / `'skipped'` 停止，否则最多到 `RECONCILE_ATTEMPTS = 20`（从 0 起算，间隔 250ms），超过后若结果不是 `'not-registered'` 则 `warn`。
+`apply` 里的使用方式：`let wanted = prefs.getSnapshot().takeOverShortcutKey === true`；`prefs.subscribe` 里 `wanted` 变了就 `reconcileWhenReady(0)`；启动时若 `wanted` 则 `reconcileWhenReady(0)` —— `reconcileShortcutKey` 返回 `'done'` / `'skipped'` 停止，否则最多到 `RECONCILE_ATTEMPTS = 20`（从 0 起算，间隔 250ms），超过后若结果不是 `'not-registered'` 则 `warn`。同时订阅 `ctx.shortcuts.catalog`，`settled` 不是 `done`/`skipped` 时重新协调，晚到的 `shortcuts.open` 会被显式清空。
 
-`openShortcutSection(ctx, label)`：
+`openShortcutSection(ctx)`：`ctx.get('settingsNavigation')?.open({ section: SECTION_ID })` 可用则调用并返回 `true`，否则返回 `false`（旧的 slot store / DOM 回退已删除）。
 
-- 快路径：`findSectionEntry(ctx, 'sidebar.settings')` → `entry.store`；若 `typeof handle.create === 'function'`，`const instance = handle.create()`，若 `typeof instance?.actions?.openSection === 'function'` 就 `instance.actions.openSection(SECTION_ID)` 并返回 `true`。设置壳层把 `create()` 钉在唯一实例上，所以拿到的是面板正在用的 store。
-- 回退：`clickNavRow(doc, label())` —— 要求 label 非空；在 `[data-shortcut-modal="settings"]` 里找 `[class*="navCell"]`，其 `[class*="navLabel"]` 的 `textContent.trim()` 等于 label 就 `.click()`。
-- 再回退：找第一个 `button[aria-haspopup="dialog"]` 且不在设置面板内的触发按钮 → `.click()` → 最多 30 个 animation frame（`requestAnimationFrame`，没有则 16ms `setTimeout`）里反复 `clickNavRow`。
-- 都失败返回 `false`。调用方不 await 结果，只 `.catch(error => warn(...))`。
+`closeShortcutReference(doc)`：找到 `[data-shortcut-modal="shortcuts"]`；在 `document` 上派发 `new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })`，若 `dispatchEvent` 返回 `false`（模态层的 Escape 被消费）返回 `true`；否则点击面板 `header button` / 第一个按钮作为回退。
 
 ## 8. 其它运行时集成契约
 
 ### 8.1 `permission-cycle.js`
 
 - `createPermissionCatalog(ctx)` → `{ load(), get(), failure(), dispose() }`：
-  - `load()`：`remote = ctx.get('remote.permissionPresets')`；无 `catalog` 函数 → `failure = Error('the permission catalog is not available in this deployment')`，返回旧 `options`；否则 `epoch++`，`await remote.catalog()`；`disposed || epoch !== mine` 丢弃；`!result.ok` → `failure = Error(code + ': ' + message)`；成功 → `options = result.value.options.map(o => ({ ...o }))`，`failure = undefined`；返回 `options`。异常被捕获存进 `failure`。latest-wins。
+  - `load()`：`remote = ctx.get('remote:permissionPresets')`；无 `catalog` 函数 → `failure = Error('the permission catalog is not available in this deployment')`，返回旧 `options`；否则 `epoch++`，`await remote.catalog()`；`disposed || epoch !== mine` 丢弃；`!result.ok` → `failure = Error(code + ': ' + message)`；成功 → `options = result.value.options.map(o => ({ ...o }))`，`failure = undefined`；返回 `options`。异常被捕获存进 `failure`。latest-wins。
   - 订阅先于首次读取：`ctx.get?.('remote')?.$on?.('permission-presets/catalog-changed', () => void load())`（try/catch），然后 `void load()`。
-  - `get()` → `options | undefined`；`failure()` → `Error | undefined`；`dispose()` → `disposed = true; off?.()`。
+  - 若 `ctx.get('connection')?.generation.subscribe` 可用，代际变化时 `options = undefined`、`failure = undefined`、`epoch += 1` 并 `void load()`；`dispose()` 同时释放它。
+  - `get()` → `options | undefined`；`failure()` → `Error | undefined`；`dispose()` → `disposed = true; off?.(); offGeneration?.()`。
   - option 形状：`{ value, name, description? }`。
 - `readPermissionMode(session)` → `session.projections.faceOf('permissions').getSnapshot()?.currentValue`；`session === undefined` → `undefined`。
+- `isRiskyPermission(value)` → `value === 'danger-full-access' || value === 'auto'`。
 - `cyclePermissionMode(ctx, catalog, session)`：
   - `options = catalog.get() ?? await catalog.load()`；`undefined` → 抛 `catalog.failure() ?? Error('the permission catalog has no complete value')`；空数组 → 抛 `no permission modes are available`。
   - `current = readPermissionMode(session)`；`at = options.findIndex(o => o.value === current)`；`next = options[(at + 1) % options.length]`（`at === -1` 时取第一项，因此 `custom` / 已删除的 preset 会前进到第一项；末尾回绕到第一项）。
-  - `result = await session.command('/permission ' + next.value)`；`!result.ok` 抛 `permission switch failed: code: message`；`!result.value.matched` 抛 `the Host offers no /permission command`；成功返回 `next`。
+  - `if (isRiskyPermission(next.value)) return { status: 'risky', option: next }`（不调用命令，当前模式不变）。
+  - 否则 `result = await session.command('/permission ' + next.value)`；`!result.ok` 抛 `permission switch failed: code: message`；`!result.value.matched` 抛 `the Host offers no /permission command`；成功返回 `{ status: 'applied', option: next }`。
 - `permissionLabel(catalog, value)` → `catalog.get()?.find(o => o.value === value)?.name ?? value`。
-- 常量：`PERMISSION_CUSTOM = 'custom'`、`PERMISSION_PROJECTION = 'permissions'`；服务名 `remote.permissionPresets` 必须用 `ctx.get` 取（读成 `remote.permissionPresets` 属性会被 Cordis 改写为同样的服务查找，对没有 `inject` 的插件会抛）。
+- 常量：`PERMISSION_CUSTOM = 'custom'`、`PERMISSION_PROJECTION = 'permissions'`；0.4.0 服务名是 `remote:permissionPresets`，必须用 `ctx.get` 取。
 
 ### 8.2 `effort-step.js`
 
@@ -552,7 +558,7 @@ SHORTCUT_BINDING = { code: 'Slash', modifiers: ['primary'] }
   6. `index === -1` 时：`delta < 0` → 抛 `Error('already at the lowest reasoning effort')` 且 `error.code = 'effort-at-bottom'`；向上则从 `from = -1` 开始。
   7. `from = index === -1 ? -1 : index`；`to = Math.min(Math.max(from + delta, 0), levels.length - 1)`；`to === index` → 抛 `already at the top/bottom reasoning effort`，`code = 'effort-at-top' | 'effort-at-bottom'`。
   8. `target = levels[to]`；`result = await directory.select({ provider: selection.provider, model: selection.model, reasoningEffort: target.id })`；`!result.ok` 抛 `code: message`；成功返回 `target.name`。
-- 数据形状：`directory.store.getSnapshot()` → `{ groups: [{ id, models: [{ id, reasoning?: { efforts: [{ id, name }], defaultEffort? } }] }] }`；`select` 的结果是 `{ ok, value?, error? }`。
+- 数据形状：`directory.store.getSnapshot()` → `{ current, groups: [{ id, models: [{ id, reasoning?: { efforts: [{ id, name }], defaultEffort? } }] }] }`；0.4.0 的 `select` 结果是 `RemoteResult<void>`（插件只检查 `.ok`）。
 
 ### 8.3 `prompt-nav.js`
 
@@ -622,7 +628,7 @@ SHORTCUT_BINDING = { code: 'Slash', modifiers: ['primary'] }
 - `existing && existing.doc === doc && existing.element.isConnected` → `refs += 1`；否则创建 `<style data-plugin="dsh-keyboard-shortcut" data-path={path}>`、`textContent = text`、`doc.head.appendChild(element)`，记录 `refs: 1`。
 - 返回幂等 disposer：只释放一次；`refs` 减到 0 时从 Map 删除并 `element.remove()`。
 - 设置页：`id = 'dsh-keyboard-shortcut/settings-page.css'`、`path = 'src/client/settings-page.js'`；提示：`id = 'dsh-keyboard-shortcut/notices.css'`、`path = 'src/client/notices.js'`。
-- 这样插件卸载时 CSS 随之移除（DSH 0.3 的 renderer 只移除自己装的样式表），remount 时重新注入当前文本。
+- 这样插件卸载时 CSS 随之移除（DSH 0.4.0 的 renderer 只移除自己装的样式表），remount 时重新注入当前文本。
 
 ### 9.2 类名与主题
 
@@ -643,7 +649,7 @@ SHORTCUT_BINDING = { code: 'Slash', modifiers: ['primary'] }
 
 ### 9.3 i18n
 
-- 命名空间 `NS = 'keyboard-shortcut'`；字典在 [src/client/locales.js](../src/client/locales.js)；`en` / `zh` 各 68 个 key。
+- 命名空间 `NS = 'keyboard-shortcut'`；字典在 [src/client/locales.js](../src/client/locales.js)；`en` / `zh` 各 70 个 key。
 - key 分组：`nav.title`、`page.*`、`search.*`、`section.plugin.*` / `section.core.*` / `section.input.*` / `section.fixed.*`、`section.empty`、`row.*`、`input.optimize.*` / `input.takeover.*`、`status.*`、`command.*`、`toast.*`。
 - 新增文案必须同时改 `en` 与 `zh`；`test/locales.test.mjs` 检查 key 集合一致、无空串、占位符集合一致。
 - 占位符用 `{name}` 这类花括号（`t('toast.permission', { name })`）。
@@ -673,6 +679,6 @@ SHORTCUT_BINDING = { code: 'Slash', modifiers: ['primary'] }
 - **`createNoticeOverlay` 的 `useSyncExternalStore(notices.subscribe, notices.get)` 没有 `getServerSnapshot` 参数**；设置页的两个订阅都传了第三个参数。overlay 只在客户端渲染，SSR 渲染它会抛。
 - **页面不读目录行的 `conflicts` / `aria`**：冲突提示用 `describeBinding(row.binding)` 重新计算并过滤自身；`foreignRows()` 原样返回的行带这些字段，搜索会读 `aliases`。
 - **重复的小工具**：`safeStorage()` 在 `index.js` 与 `status-page.js` 各一份；`nextFrame()` 在 `open-settings.js` 与 `prompt-nav.js` 各一份；`WRITE_ATTEMPTS = 4` 在 `index.js` 与 `open-settings.js` 各写了一次。
-- **DOM 层集成依赖私有形状**：`prompt-nav.js` 的 `class*="scroller"` / `class*="marks"` 片段、`[data-chat-turn]`、`[data-conversation-region]`；`status-page.js` 的 `dsh.sidebar-browser.v1.<sessionId>` 持久化形状与 `openTabs` 成员；`todo-toggle.js` 的 `data-testid="todo-panel"`；`open-settings.js` 的 `class*="navCell"` / `class*="navLabel"` 与 `[data-shortcut-modal="settings"]`。它们失效时各自降级（见 design.md 与 §8）。
-- **`foreignRows()` 只读 `ctx.shortcuts.catalog`，不读 `fixedCatalog`**：其他插件注册的 fixed 行（例如 Enter / Escape 之类的只读动作）不会出现在「应用快捷键」表里。
+- **DOM 层集成依赖私有形状**：`prompt-nav.js` 的 `class*="scroller"` / `class*="marks"` 片段、`[data-chat-turn]`、`[data-conversation-region]`；`status-page.js` 的 `dsh.sidebar-browser.v1.<sessionId>` 持久化形状与 `openTabs` 成员；`todo-toggle.js` 的 `data-testid="todo-panel"`。它们失效时各自降级（见 design.md 与 §8）。`open-settings.js` 已改走公共 `settingsNavigation`，不再依赖 `navCell` / `navLabel`；只有关闭快捷键参考面板仍依赖 `[data-shortcut-modal="shortcuts"]` 与模态层 Escape 行为。
+- **`foreignRows()` 现在同时读取 `ctx.shortcuts.fixedCatalog`**：固定动作以只读参考行出现在「应用快捷键」表中，并参与冲突 label 解析。
 - **页面打开时会调用一次 `service.setRecording(false)`**：`recordingId` 初始为 `undefined` 的 `useEffect` 会执行一次；无害，但确实会触发一次 `ctx.shortcuts.recording(false)`。

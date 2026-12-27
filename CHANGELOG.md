@@ -5,6 +5,42 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-27
+
+DSH 0.4.0-rc.1 compatibility. This is a breaking release for anyone on DSH
+0.3.x: the 0.4.x line is the only supported line.
+
+### Changed
+
+- **Requires DSH `0.4.0-rc.1` or newer, in the `0.4` line.** `engines.dsh` is
+  now `^0.4.0-rc.1`; `engines.node` follows DSH 0.4.0's
+  `^24.22.3 || >=26.13.1`.
+- **Bindings understand DSH 0.4.0's two-key chords.** `normalizeBinding`
+  preserves `secondCode` and sorts both codes; the recorder supports one or two
+  overlapping non-modifier keys on Windows/macOS Desktop, allows zero modifiers
+  there, and keeps the single-key modifier rule on Web/Linux.
+- **Fixed actions are part of the reference and conflict labels.** Rows from
+  `ctx.shortcuts.fixedCatalog` appear as read-only reference rows, and
+  `describeBinding().conflicts` ids such as `fixed.slash` resolve to their labels.
+- **Ctrl+/ takeover handles the late built-in and modal scope.** The
+  reconciliation waits for `shortcuts.open` (which DSH 0.4.0 registers inside
+  the `shell.overlay` injection) and clears it after a late registration. The
+  open command declares `modals: ['settings', 'shortcuts']` and closes the
+  shortcut-reference dialog when pressed inside it.
+- **Settings navigation uses the public service.** `openShortcutSection` uses
+  `ctx.get('settingsNavigation').open({ section })`; the old `sidebar.settings`
+  store handle and DOM navigation-row fallback are gone.
+- **Permission cycling respects the 0.4.0 risk gate.** A cycle whose next preset
+  is `danger-full-access` or `auto` stops on the current mode and points to the
+  permission picker or `/permission` for confirmation. The catalog reads the
+  colon-qualified `remote:permissionPresets` service and refreshes on connection
+  generation changes.
+- **Continuable subagents may use the effort shortcuts.** `one-shot` and unknown
+  addressed modes remain blocked.
+- **The integration stand-in now models the 0.4.0 registry**: `secondCode`,
+  `fixedCatalog`, explicit-override displacement, Desktop bare keys/chords, and
+  late built-in registration.
+
 ## [0.3.1] - 2026-12-24
 
 ### Added
@@ -251,7 +287,8 @@ Initial release.
 - Every integration degrades to "the feature is unavailable" rather than breaking
   the interface.
 
-[Unreleased]: https://github.com/OZONGO/dsh-keyboard-shortcut/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/OZONGO/dsh-keyboard-shortcut/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/OZONGO/dsh-keyboard-shortcut/releases/tag/v0.4.0
 [0.3.1]: https://github.com/OZONGO/dsh-keyboard-shortcut/releases/tag/v0.3.1
 [0.3.0]: https://github.com/OZONGO/dsh-keyboard-shortcut/releases/tag/v0.3.0
 [0.2.1]: https://github.com/OZONGO/dsh-keyboard-shortcut/releases/tag/v0.2.1

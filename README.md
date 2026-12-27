@@ -5,7 +5,7 @@
 中文 | [English](README.en.md)
 
 [![npm version](https://img.shields.io/npm/v/dsh-keyboard-shortcut.svg)](https://www.npmjs.com/package/dsh-keyboard-shortcut)
-[![DSH](https://img.shields.io/badge/DSH-%5E0.3.0--rc.1-4d6bfe.svg)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-%5E0.4.0--rc.1-4d6bfe.svg)](https://github.com/deepseek-ai/deepseek-harness)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 本插件在 DSH 中增加 **设置 → 快捷键** 页面、6 个可改键命令、固定的输入跳转，以及可选的输入框 Enter 手势重映射。它复用 DSH 自己的快捷键注册表、设置壳层、权限目录、模型选择器、轮次导航条、任务清单和右侧边栏，而不是重新实现这些能力。
@@ -23,8 +23,8 @@
 
 | 组件 | 要求 |
 | --- | --- |
-| DeepSeek Harness | `^0.3.0-rc.1` — 0.3 系列。不支持 DSH 0.2.x。 |
-| Node.js | 开发与 CLI 使用需要 `>=24.22.3`；这也是 DSH 自身的最低要求。 |
+| DeepSeek Harness | `^0.4.0-rc.1` — 0.4 系列。不支持 DSH 0.3.x 及更早版本。 |
+| Node.js | 开发与 CLI 使用需要 `^24.22.3 \|\| >=26.13.1`；与 DSH 0.4.0 自身的要求一致。 |
 | React | `^19.3.1` 对等依赖，由 DSH 提供；插件自身不捆绑任何运行时依赖。 |
 
 DSH Desktop 和 DSH Web 都受支持。在 Web 上，五个桌面端命令会注册且可改键，但默认不绑定，因为 DSH 的浏览器快捷键规则不接受它们的桌面组合。<kbd>Ctrl</kbd>+<kbd>/</kbd> 与两个翻页键在两边都可用。
@@ -93,6 +93,7 @@ dsh plugin --profile <profile> update dsh-keyboard-shortcut
 - 两条命令都会在 DSH 快捷键速查中显示为已自定义。
 - 如果你此前已经自定义了 DSH 内置的 <kbd>Ctrl</kbd>+<kbd>/</kbd>，插件会尊重你的选择，不覆盖它。
 - 关闭这个开关会恢复两边的默认值。在 DSH 快捷键速查中恢复任意一行的默认值，会撤销该行对应的那一半接管。
+- 用 <kbd>Ctrl</kbd>+<kbd>/</kbd> 打开快捷键参考面板后再次按下，会关闭该面板，而不是在其上再打开设置页。
 
 ## 行为说明
 
@@ -101,14 +102,15 @@ dsh plugin --profile <profile> update dsh-keyboard-shortcut
 - 从 Host 实时读取权限目录，因此其他插件新增、重命名或移除的模式无需重启即可跟随。
 - 到末尾后会回绕到第一项。当前值不在目录中（例如 `custom`，或 Host 已移除的预设）时，会前进到第一个可用模式。
 - 需要打开的会话，以及提供权限预设的部署。
-- 通过 DSH 的 `/permission` 命令立即应用下一个模式。与内置选择器不同，它对最宽松的权限模式 **不会** 显示确认步骤。
+- 下一个模式若是 `danger-full-access` 或 `auto`，快捷键不会静默切换：保持当前模式并提示通过权限选择器或 `/permission` 确认风险后启用。其他模式仍通过 DSH 的 `/permission` 命令立即应用。
+- 跟随 DSH 的连接代际：重连或更换 Host 后重新读取权限目录。
 
 ### 思考强度
 
 - 按当前模型公布的顺序步进一级。这个顺序来自模型本身，不是插件写死的列表。
 - 到达两端后停住并提示已到限制，不会回绕；否则从最高档回绕可能悄悄关闭思考。
 - 与输入框的模型选择器使用同一份按会话共享的模型目录，因此快捷键和界面选择器会保持一致。
-- 需要打开的、非子代理会话，并且模型要公布思考强度等级。被寻址的子代理会话会被拒绝，因为它的选择属于父会话。
+- 需要打开的会话，并且模型要公布思考强度等级。可续聊（`continuable`）子代理允许使用；`one-shot` / 未知模式的子代理会被拒绝，因为其选择属于父会话。
 
 ### 服务状态页
 
@@ -152,7 +154,9 @@ dsh plugin --profile <profile> update dsh-keyboard-shortcut
 - 当前浏览器环境不支持该组合；
 - 版本已过期、快捷键文件无法读取或写入失败。
 
-本插件只编辑自己的命令。其他插件的命令会显示在 **应用快捷键** 中作为只读参考，仍由各自的设置页管理。
+本插件只编辑自己的命令。其他插件的命令以及 DSH 的固定动作会显示在 **应用快捷键** 中作为只读参考，仍由各自的设置页管理。
+
+在 Windows/macOS Desktop 上，录制器支持一个或两个重叠按下的非修饰键，并允许不带修饰键；Web/Linux 仍要求至少一个修饰键。
 
 ## 偏好与存储数据
 
@@ -183,7 +187,7 @@ dsh plugin --profile <profile> update dsh-keyboard-shortcut
 
 ## 开发
 
-需要 Node.js `>=24.22.3`。
+需要 Node.js `^24.22.3 || >=26.13.1`。
 
 ```sh
 npm install

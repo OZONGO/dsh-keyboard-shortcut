@@ -78,10 +78,11 @@ rows take, and it is why a bare key can work here at all.
 Opens the Settings panel on the Keyboard shortcuts section.
 
 - Reports `handled`; the action is asynchronous and reports its own failures.
-- If the panel's store handle is unreachable, falls back to clicking the panel's
-  navigation row, opening the panel first if needed.
-- Fails silently after a bounded number of frames rather than throwing into the
-  keyboard dispatcher.
+- Uses DSH 0.4.0's public `settingsNavigation.open({ section })` service; when
+  the Settings shell is not mounted the attempt is silently false.
+- While the shortcut-reference modal is open, pressing <kbd>Ctrl</kbd>+<kbd>/</kbd>
+  closes that dialog (matching DSH's built-in `shortcuts.open`) instead of
+  opening Settings on top of it. Other modals still block the command.
 
 ### `keyboard-shortcut.cycle-permission` — cycle the permission mode
 
@@ -95,16 +96,20 @@ the end.
 - Unavailable when the Host serves no permission catalog.
 - The mode list is read live, so a plugin that adds or removes a mode is followed
   without a restart.
-- The step is immediate: it does not route through the confirmation dialog the
-  built-in picker shows for the most permissive modes.
+- If the next option is `danger-full-access` or `auto`, the shortcut does not
+  switch: it stays on the current mode and shows a notice pointing to the
+  permission picker or `/permission`, where DSH 0.4.0 requires explicit risk
+  confirmation. Other modes still apply immediately through `/permission`.
+- Re-reads the catalog when DSH's connection generation changes.
 
 ### `keyboard-shortcut.effort-up` / `.effort-down` — step the reasoning effort
 
 Moves one level along the model's advertised escalation ladder.
 
 - **Blocked** with "No session is open." when no session is bound.
-- **Blocked** for an addressed subagent session, whose selection belongs to its
-  parent.
+- **Blocked** for `one-shot` and unknown addressed subagent modes, whose
+  selection belongs to the parent; a `continuable` subagent may change its own
+  effort in DSH 0.4.0.
 - Shows a notice naming the new level on success.
 - At either end it shows "Already at the highest/lowest reasoning effort." and
   changes nothing. It does **not** wrap: the level past the maximum is usually
@@ -224,6 +229,10 @@ Every editable binding can be changed from **Settings → Keyboard shortcuts** b
 clicking its row and pressing a new combination, or removed with the button
 beside it. "Restore default" returns one command to its shipped binding.
 
+On Windows/macOS Desktop the recorder accepts one or two overlapping
+non-modifier keys (releasing the first-pressed key commits) and permits zero
+modifiers. Web and Linux keep the single-key rule and require a modifier.
+
 Where the change is written depends on whether the registry can hold it:
 
 | Recorded combination | Stored in | Appears in DSH's shortcut reference |
@@ -270,7 +279,8 @@ switch is the `takeOverShortcutKey` preference).
 A combination belongs to one command. When recording a new binding, the page asks
 the registry which commands already hold the combination and refuses it, naming
 them. The read-only **Application shortcuts** table lists those other commands,
-which is what makes the refusal legible.
+plus DSH 0.4.0's fixed actions from `ctx.shortcuts.fixedCatalog`, which is what
+makes the refusal legible.
 
 At registration time the same rule applies to declared defaults: if another
 mounted plugin already claims one of the combinations above, that single command

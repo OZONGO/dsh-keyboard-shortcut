@@ -1,18 +1,22 @@
 /**
- * End-to-end simulation of the plugin against a DSH 0.3.0 shortcut registry.
+ * End-to-end simulation of the plugin against a DSH 0.4.0 shortcut registry.
  *
  * The other suites test this plugin's own modules. This one tests the *seam*: it
  * drives `lib/client.js` through a stand-in for
  * `@deepseek-ai/dsh-client-shortcuts` that reproduces the parts of the real
- * service the plugin depends on, transcribed from the 0.3.0-rc.1 package:
+ * service the plugin depends on, transcribed from the 0.4.0-rc.1 package:
  *
  * - `detectEnvironment` classifies the window from `html[data-platform]`, and
  *   the packaged Desktop shell sets that marker from its preload;
  * - `resolveShortcutDefault` looks a default up by `${runtime}:${platform}`;
  * - `register` validates the effective default of **all six** profiles, not just
  *   the ones a command declares;
+ * - a binding may carry a second physical code (`secondCode`), which is sorted
+ *   and validated with the first;
  * - `bindingIssue` refuses Web combinations outside `isWebBindingAllowed`, and
- *   `ShortcutPersistence.edit` re-validates every write with it and answers
+ *   Windows/macOS Desktop admits bare keys and two-key chords;
+ * - fixed actions live in `fixedCatalog` and take part in conflict checks;
+ * - `ShortcutPersistence.edit` re-validates every write with it and answers
  *   `stale` when the revision moved;
  * - `observeFixedInput` fans every keydown out to its listeners before dispatch.
  *
@@ -75,11 +79,14 @@ function loadBundle() {
  * @returns The normalized binding.
  */
 function normalize(binding, platform) {
+  const codes = [binding.code, ...(binding.secondCode === undefined ? [] : [binding.secondCode])]
+  codes.sort()
   const modifiers = new Set(
     binding.modifiers.map((modifier) => (modifier === 'primary' ? (platform === 'macos' ? 'meta' : 'control') : modifier))
   )
   return {
-    code: binding.code,
+    code: codes[0],
+    ...(codes[1] === undefined ? {} : { secondCode: codes[1] }),
     modifiers: ['control', 'alt', 'shift', 'meta'].filter((modifier) => modifiers.has(modifier))
   }
 }
@@ -92,6 +99,7 @@ function normalize(binding, platform) {
  * @returns Whether the browser allowlist admits it.
  */
 function webBindingAllowed(binding, platform) {
+  if (binding.secondCode !== undefined) return false
   if (binding.modifiers.length >= 3) return true
   const primary = platform === 'macos' ? 'meta' : 'control'
   if (
@@ -126,6 +134,7 @@ function webBindingAllowed(binding, platform) {
 function bindingIssue(binding, runtime, platform) {
   const { code, modifiers } = binding
   if (runtime === 'desktop' && (platform === 'windows' || platform === 'macos')) return null
+  if (binding.secondCode !== undefined) return 'unsupported-key'
   if (modifiers.length === 0 || modifiers.every((modifier) => modifier === 'shift')) return 'modifier-required'
   if ((platform === 'windows' || platform === 'macos') && modifiers.length >= 3) return null
   if (runtime === 'web' && (platform === 'windows' || platform === 'macos') && webBindingAllowed(binding, platform)) return null
@@ -161,6 +170,34 @@ function effective(command, overrides, profile) {
 }
 
 /**
+ * Stable index for a normalized binding, including an optional second code.
+ *
+ * @param binding - A normalized binding.
+ * @returns The sorted key identity.
+ */
+function bindingKey(binding) {
+  const codes = binding.secondCode === undefined ? [binding.code] : [binding.code, binding.secondCode].sort()
+  return [...binding.modifiers, ...codes].join('+')
+}
+
+/**
+ * Reproduce the 0.4.0 overlap rule: exact chords overlap only another identical
+ * chord; a single key overlaps any chord containing that key with the same
+ * modifiers.
+ *
+ * @param left - A normalized binding.
+ * @param right - Another normalized binding.
+ * @returns Whether the two bindings conflict.
+ */
+function overlappingBindings(left, right) {
+  if (left.modifiers.join('+') !== right.modifiers.join('+')) return false
+  if (left.secondCode !== undefined && right.secondCode !== undefined) return bindingKey(left) === bindingKey(right)
+  return [left.code, left.secondCode].some(
+    (code) => code !== undefined && (code === right.code || code === right.secondCode)
+  )
+}
+
+/**
  * Build a stand-in for the shipped shortcut service.
  *
  * @param options - `runtime` (`desktop` or `web`), `platform`, the stored
@@ -171,8 +208,12 @@ function shortcutService(options = {}) {
   const runtime = options.runtime ?? 'desktop'
   const platform = options.platform ?? 'windows'
   const commands = []
+  const fixedCommands = []
   const observers = new Set()
   const catalog = []
+  const fixedCatalog = []
+  const catalogListeners = new Set()
+  const fixedListeners = new Set()
   let overrides = { ...(options.overrides ?? {}) }
   let revision = 'rev-1'
   const edits = []
@@ -184,6 +225,19 @@ function shortcutService(options = {}) {
    */
   const refresh = () => {
     catalog.length = 0
+    fixedCatalog.length = 0
+    const fixed = fixedCommands.flatMap((command) =>
+      command.bindings.map((binding) => ({ id: command.id, binding: normalize(binding, platform) }))
+    )
+    for (const command of fixedCommands) {
+      fixedCatalog.push({
+        id: command.id,
+        label: command.label(),
+        keys: command.keys,
+        group: command.group,
+        bindings: command.bindings.map((binding) => normalize(binding, platform))
+      })
+    }
     const rows = commands.map((command) => {
       const binding = effective(command, overrides, `${runtime}:${platform}`)
       return {
@@ -192,35 +246,54 @@ function shortcutService(options = {}) {
         binding,
         modified: Object.hasOwn(overrides, command.id),
         issue: binding === null ? null : bindingIssue(binding, runtime, platform),
-        keys: binding === null ? [] : [...binding.modifiers, binding.code],
+        keys:
+          binding === null
+            ? []
+            : [...binding.modifiers, binding.code, ...(binding.secondCode === undefined ? [] : [binding.secondCode])],
         conflicts: []
       }
     })
     for (const row of rows) {
-      row.conflicts =
-        row.binding === null
-          ? []
-          : rows
-              .filter(
-                (other) =>
-                  other.id !== row.id &&
-                  other.binding !== null &&
-                  other.issue === null &&
-                  other.binding.code === row.binding.code &&
-                  other.binding.modifiers.join('+') === row.binding.modifiers.join('+')
-              )
-              .map((other) => other.id)
+      if (row.binding === null) continue
+      const conflicts = []
+      for (const other of rows) {
+        if (other.id === row.id || other.binding === null || other.issue !== null) continue
+        if (!overlappingBindings(other.binding, row.binding)) continue
+        // 0.4.0: an explicit override displaces a default; an unmodified row
+        // reports the modified holder, while a modified row wins over defaults.
+        if (!row.modified || other.modified) conflicts.push(other.id)
+      }
+      for (const fixedRow of fixed) {
+        if (overlappingBindings(fixedRow.binding, row.binding)) conflicts.push(fixedRow.id)
+      }
+      row.conflicts = [...new Set(conflicts)]
     }
     catalog.push(...rows)
+    for (const listener of [...catalogListeners]) listener()
+    for (const listener of [...fixedListeners]) listener()
   }
 
   const service = {
     runtime,
     platform,
     commands,
+    fixedCommands,
     observers,
     edits,
-    catalog: { getSnapshot: () => [...catalog], subscribe: () => () => {} },
+    catalog: {
+      getSnapshot: () => [...catalog],
+      subscribe: (listener) => {
+        catalogListeners.add(listener)
+        return () => catalogListeners.delete(listener)
+      }
+    },
+    fixedCatalog: {
+      getSnapshot: () => [...fixedCatalog],
+      subscribe: (listener) => {
+        fixedListeners.add(listener)
+        return () => fixedListeners.delete(listener)
+      }
+    },
     config: {
       getSnapshot: () => ({
         status: 'ready',
@@ -250,8 +323,14 @@ function shortcutService(options = {}) {
         refresh()
       }
     },
-    registerFixed() {
-      return () => {}
+    registerFixed(command) {
+      fixedCommands.push(command)
+      refresh()
+      return () => {
+        const at = fixedCommands.indexOf(command)
+        if (at !== -1) fixedCommands.splice(at, 1)
+        refresh()
+      }
     },
     observeFixedInput(listener) {
       observers.add(listener)
@@ -296,17 +375,33 @@ function shortcutService(options = {}) {
         conflicts:
           normalized === null
             ? []
-            : catalog
-                .filter(
-                  (row) =>
-                    row.binding !== null &&
-                    row.binding.code === normalized.code &&
-                    row.binding.modifiers.join('+') === normalized.modifiers.join('+')
-                )
-                .map((row) => row.id)
+            : [
+                ...catalog.filter((row) => row.binding !== null && overlappingBindings(row.binding, normalized)).map((row) => row.id),
+                ...fixedCommands
+                  .flatMap((command) => command.bindings)
+                  .filter((candidate) => overlappingBindings(normalize(candidate, platform), normalized))
+                  .map((candidate) =>
+                    fixedCommands.find((command) => command.bindings.includes(candidate))?.id
+                  )
+              ].filter((id) => id !== undefined)
       }
     },
     async closeWindow() {}
+  }
+  if (options.builtin !== false) {
+    // The built-in shortcut reference is registered inside the shell.overlay
+    // injection in 0.4.0; seed it before the plugin in the default stand-in.
+    service.register({
+      id: 'shortcuts.open',
+      label: () => 'Keyboard shortcuts',
+      aliases: ['shortcuts', 'keyboard shortcuts'],
+      defaults: Object.fromEntries(
+        PROFILES.map((profile) => [profile, { code: 'Slash', modifiers: ['primary'] }])
+      ),
+      regions: ['page', 'editable', 'terminal'],
+      modals: ['settings', 'shortcuts'],
+      resolve: () => ({ status: 'pass' })
+    })
   }
   return service
 }
@@ -416,12 +511,17 @@ function serviceUnderTest(options = {}) {
   const catalogById = () => new Map(service.catalog.getSnapshot().map((row) => [row.id, row]))
   const describe = (binding) => {
     const described = service.describeBinding(binding)
-    return { issue: described?.issue ?? null, conflicts: described?.conflicts ?? [] }
+    return {
+      binding: described?.binding ?? null,
+      issue: described?.issue ?? null,
+      conflicts: described?.conflicts ?? []
+    }
   }
   const face = exports.createService({
     ctx: { ...mounted.context, shortcuts: service },
     prefs,
     platform: service.platform,
+    runtime: service.runtime,
     t: (key) => key,
     warn: () => {},
     catalogById,
@@ -461,7 +561,7 @@ function press(service, gesture, context = {}) {
   return consumed
 }
 
-describe('the plugin against a 0.3.0 registry', () => {
+describe('the plugin against a 0.4.0 registry', () => {
   it('binds every declared default in a Desktop window', () => {
     // The packaged Desktop shell sets `html[data-platform]` and provides the
     // native keyboard bridge, so the registry resolves the `desktop:*` defaults
@@ -487,7 +587,7 @@ describe('the plugin against a 0.3.0 registry', () => {
 
   it('ships unbound in a Web window and consumes nothing', () => {
     const { service } = mount({ runtime: 'web', platform: 'windows' })
-    for (const command of service.commands) {
+    for (const command of service.commands.filter((entry) => entry.id.startsWith('keyboard-shortcut.'))) {
       const row = service.catalog.getSnapshot().find((entry) => entry.id === command.id)
       assert.equal(row.binding, null, `${command.id} must not declare a Web default`)
     }
@@ -520,7 +620,7 @@ describe('the plugin against a 0.3.0 registry', () => {
     // is what makes the takeover visible and reversible in DSH's own shortcut
     // reference.
     const { service } = mount({ runtime: 'desktop', platform: 'windows', prefs: { takeOverShortcutKey: true } })
-    await Promise.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 10))
 
     const row = service.catalog.getSnapshot().find((entry) => entry.id === 'keyboard-shortcut.open')
     assert.deepEqual(row.binding, { code: 'Slash', modifiers: ['control'] })
@@ -529,6 +629,36 @@ describe('the plugin against a 0.3.0 registry', () => {
       id: 'keyboard-shortcut.open',
       binding: { code: 'Slash', modifiers: ['primary'] }
     })
+  })
+
+  it('clears a built-in shortcuts.open that registers after this plugin', async () => {
+    const { service } = mount({
+      runtime: 'desktop',
+      platform: 'windows',
+      prefs: { takeOverShortcutKey: true },
+      builtin: false
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(service.edits.length, 0, 'the plugin must wait for the built-in before claiming')
+
+    service.register({
+      id: 'shortcuts.open',
+      label: () => 'Keyboard shortcuts',
+      aliases: [],
+      defaults: Object.fromEntries(
+        PROFILES.map((profile) => [profile, { code: 'Slash', modifiers: ['primary'] }])
+      ),
+      regions: ['page', 'editable', 'terminal'],
+      modals: ['settings', 'shortcuts'],
+      resolve: () => ({ status: 'pass' })
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    const rows = new Map(service.catalog.getSnapshot().map((row) => [row.id, row]))
+    assert.equal(rows.get('shortcuts.open').binding, null, 'the late built-in is explicitly cleared')
+    assert.equal(rows.get('shortcuts.open').modified, true)
+    assert.deepEqual(rows.get('keyboard-shortcut.open').binding, { code: 'Slash', modifiers: ['control'] })
+    assert.equal(service.edits.at(-1).id, 'keyboard-shortcut.open')
   })
 
   it('refuses a reserved combination with its reason', async () => {
@@ -541,11 +671,47 @@ describe('the plugin against a 0.3.0 registry', () => {
     assert.equal(service.edits.length, 0, 'a refused combination must not reach the registry')
   })
 
-  it('refuses a combination with no modifier', async () => {
+  it('accepts a bare key on Desktop Windows/macOS', async () => {
     const { face } = serviceUnderTest({ runtime: 'desktop', platform: 'windows' })
+    const outcome = await face.saveBinding('keyboard-shortcut.effort-down', { code: 'KeyE', modifiers: [] })
+    assert.equal(outcome.status, 'saved')
+  })
+
+  it('refuses a bare key on Desktop Linux, where a modifier is still required', async () => {
+    const { face } = serviceUnderTest({ runtime: 'desktop', platform: 'linux' })
     const outcome = await face.saveBinding('keyboard-shortcut.effort-down', { code: 'KeyE', modifiers: [] })
     assert.equal(outcome.status, 'refused')
     assert.equal(outcome.issue, 'modifier-required')
+  })
+
+  it('preserves a two-key chord and writes both codes to the registry', async () => {
+    const { face, service } = serviceUnderTest({ runtime: 'desktop', platform: 'windows' })
+    const outcome = await face.saveBinding('keyboard-shortcut.effort-down', {
+      code: 'KeyR',
+      secondCode: 'KeyE',
+      modifiers: ['control']
+    })
+    assert.equal(outcome.status, 'saved')
+    assert.deepEqual(
+      service.catalog.getSnapshot().find((row) => row.id === 'keyboard-shortcut.effort-down').binding,
+      { code: 'KeyE', secondCode: 'KeyR', modifiers: ['control'] }
+    )
+  })
+
+  it('refuses a candidate that conflicts with a fixed action and names its id', async () => {
+    const { face, service } = serviceUnderTest({ runtime: 'desktop', platform: 'windows' })
+    service.registerFixed({
+      id: 'fixed.slash',
+      label: () => 'Slash',
+      keys: ['/'],
+      bindings: [{ code: 'Slash', modifiers: [] }],
+      group: 'input'
+    })
+    const outcome = await face.saveBinding('keyboard-shortcut.effort-down', { code: 'Slash', modifiers: [] })
+    assert.equal(outcome.status, 'refused')
+    assert.equal(outcome.issue, 'conflict')
+    assert.ok(outcome.conflicts.includes('fixed.slash'))
+    assert.equal(service.edits.length, 0)
   })
 
   it('names the command that already holds the combination', async () => {

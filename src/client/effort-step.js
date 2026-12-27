@@ -28,6 +28,14 @@
  * Steps clamp at both ends. Wrapping would be actively misleading at the top:
  * the next level past the maximum is usually `off`, so a wrap would silently
  * turn reasoning *off* when the user asked for more.
+ *
+ * ## Subagents
+ *
+ * DSH 0.4.0 makes model and reasoning selection available to continuable
+ * subagents (`address.mode === 'continuable'`); one-shot and unknown addressed
+ * modes remain ineligible. That availability gate lives in the command action
+ * (`index.js`), while this module steps whatever session it is handed through
+ * the shared per-session directory.
  */
 
 /** Projection key carrying a session's model selection. */

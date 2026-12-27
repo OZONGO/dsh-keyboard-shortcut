@@ -167,6 +167,8 @@ function fakeContext(provided) {
     entries: () => []
   }
   context.shortcuts = provided.shortcuts ?? {
+    platform: 'windows',
+    runtime: 'desktop',
     register(command) {
       commands.push(command)
       return () => {}
@@ -188,10 +190,11 @@ function fakeContext(provided) {
       return () => {}
     },
     catalog: { getSnapshot: () => [], subscribe: () => () => {} },
+    fixedCatalog: { getSnapshot: () => [], subscribe: () => () => {} },
     config: { getSnapshot: () => ({ status: 'ready', revision: 'rev-1', document: { profiles: {} } }) },
     edit: async () => ({ status: 'saved', snapshot: {} }),
     recording: async () => {},
-    describeBinding: () => ({ keys: [], conflicts: [] })
+    describeBinding: (binding) => ({ binding, keys: [], issue: null, conflicts: [] })
   }
   return { context, effects, slots, commands, messages, observers }
 }
@@ -200,13 +203,13 @@ function fakeContext(provided) {
  * Activate the plugin the way the client kernel does.
  *
  * @param options - `catalog` replaces the shortcut catalog the fake service
- * reports.
+ * reports; `provided` adds services exposed through `ctx.get`.
  * @returns The recorded context and a `press` helper that feeds one raw input to
  * every installed observer.
  */
 function activate(options = {}) {
   const exports = loadClient(clientRequire)
-  const recorded = fakeContext({ locale: localeService() })
+  const recorded = fakeContext({ locale: localeService(), ...(options.provided ?? {}) })
   if (options.catalog !== undefined) {
     recorded.context.shortcuts.catalog = { getSnapshot: () => options.catalog, subscribe: () => () => {} }
   }
@@ -316,6 +319,13 @@ describe('client half activation', () => {
       false,
       'no fixed action may be registered for codes the registry rejects'
     )
+
+    const open = commands.find((command) => command.id === 'keyboard-shortcut.open')
+    assert.deepEqual(open.modals, ['settings', 'shortcuts'], 'Ctrl+/ works in the Settings and reference modals')
+    for (const command of commands) {
+      if (command.id === 'keyboard-shortcut.open') continue
+      assert.deepEqual(command.modals, [], `${command.id} stays modal-blocked on Web/Linux`)
+    }
   })
 
   it('declares no Web default that the Web allowlist would refuse', () => {
@@ -403,5 +413,84 @@ describe('client half activation', () => {
       messages.some((text) => text.includes('cycle-permission')),
       'the conflict must be reported once, as a warning'
     )
+  })
+
+  it('opens the shortcut section through settingsNavigation', async () => {
+    const calls = []
+    const { commands } = activate({
+      provided: {
+        settingsNavigation: {
+          open: (target) => {
+            calls.push(target)
+          }
+        }
+      }
+    })
+    const open = commands.find((command) => command.id === 'keyboard-shortcut.open')
+    const outside = open.resolve({ modal: null, region: 'page' })
+    assert.equal(outside.status, 'handled')
+    assert.equal(typeof outside.run, 'function')
+    const handled = open.resolve({ modal: null, region: 'page' })
+    handled.run()
+    await Promise.resolve()
+    assert.deepEqual(calls, [{ section: 'keyboard-shortcut' }])
+
+    const inSettings = open.resolve({ modal: 'settings', region: 'page' })
+    assert.equal(inSettings.status, 'handled')
+    inSettings.run()
+    await Promise.resolve()
+    assert.deepEqual(calls, [{ section: 'keyboard-shortcut' }, { section: 'keyboard-shortcut' }])
+  })
+
+  it('does not open Settings from the shortcut reference modal and blocks other modals', async () => {
+    const calls = []
+    const { commands } = activate({
+      provided: {
+        settingsNavigation: {
+          open: (target) => {
+            calls.push(target)
+          }
+        }
+      }
+    })
+    const open = commands.find((command) => command.id === 'keyboard-shortcut.open')
+    const inReference = open.resolve({ modal: 'shortcuts', region: 'page' })
+    assert.equal(inReference.status, 'handled')
+    inReference.run()
+    await Promise.resolve()
+    assert.deepEqual(calls, [], 'Ctrl+/ in the shortcut reference closes it, not opens Settings')
+
+    const other = open.resolve({ modal: 'permission', region: 'page' })
+    assert.equal(other.status, 'blocked')
+  })
+
+  it('allows continuable subagents to step effort and blocks one-shot or unknown modes', () => {
+    /**
+     * Resolve the effort command for one subagent address.
+     *
+     * @param address - Result of `sessions.subagentAddress`.
+     * @returns The resolution.
+     */
+    function resolveEffort(address) {
+      const sessions = {
+        list: { getSnapshot: () => ({ byId: { s1: {} } }) },
+        binding: () => ({ session: { projections: { faceOf: () => ({ getSnapshot: () => ({ next: {} }) }) } } }),
+        subagentAddress: () => address
+      }
+      const { commands } = activate({
+        provided: {
+          sessions,
+          modelDirectories: { directoryFor: () => ({}) }
+        }
+      })
+      const command = commands.find((entry) => entry.id === 'keyboard-shortcut.effort-up')
+      return command.resolve({ modal: null, region: 'page' })
+    }
+
+    assert.equal(resolveEffort(undefined).status, 'handled', 'ordinary sessions keep the shortcut')
+    assert.equal(resolveEffort({ mode: 'continuable' }).status, 'handled', 'continuable subagents are selectable')
+    assert.equal(resolveEffort({ mode: 'one-shot' }).status, 'blocked', 'one-shot subagents stay parent-owned')
+    assert.equal(resolveEffort({ mode: 'unknown' }).status, 'blocked', 'unknown addressed modes stay blocked')
+    assert.equal(resolveEffort({ mode: 'one-shot' }).reason, 'toast.effortUnavailable')
   })
 })

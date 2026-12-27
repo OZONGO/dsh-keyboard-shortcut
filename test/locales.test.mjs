@@ -38,4 +38,19 @@ describe('locales', () => {
       assert.deepEqual(placeholders(zh[key]), placeholders(en[key]), `placeholder mismatch for ${key}`)
     }
   })
+
+  it('carries the 0.4.0 recorder and permission risk-gate copy', () => {
+    for (const key of ['row.tooManyKeys', 'toast.permissionRisky']) {
+      assert.equal(typeof en[key], 'string', `${key} must exist in English`)
+      assert.equal(typeof zh[key], 'string', `${key} must exist in Chinese`)
+    }
+    assert.deepEqual(
+      [...en['toast.permissionRisky'].matchAll(/\{(\w+)\}/gu)].map((match) => match[1]),
+      ['name']
+    )
+    assert.deepEqual(
+      [...zh['toast.permissionRisky'].matchAll(/\{(\w+)\}/gu)].map((match) => match[1]),
+      ['name']
+    )
+  })
 })

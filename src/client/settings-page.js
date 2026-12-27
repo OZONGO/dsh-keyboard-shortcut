@@ -6,16 +6,20 @@
  * ## Two tables, two owners
  *
  * The page lists *this plugin's* commands as editable rows and every other
- * registered command as read-only reference rows. Editing is confined to this
- * plugin's own commands because a binding belongs to whoever registered the
- * command: rewriting another plugin's binding behind its back would leave that
- * plugin's own settings page displaying a value its owner never chose. The
- * reference table exists so the page still answers "what is this key already
- * doing?", which is the question that makes a conflict understandable.
+ * registered command — plus DSH 0.4.0's fixed actions from
+ * `ctx.shortcuts.fixedCatalog` — as read-only reference rows. Editing is
+ * confined to this plugin's own commands because a binding belongs to whoever
+ * registered the command: rewriting another plugin's binding behind its back
+ * would leave that plugin's own settings page displaying a value its owner
+ * never chose. The reference table exists so the page still answers "what is
+ * this key already doing?", which is the question that makes a conflict
+ * understandable. Fixed rows also supply their labels to the conflict resolver,
+ * so a conflict against `fixed.slash` or `fontSize.increase` reads as a command
+ * name rather than a raw id.
  *
- * Both tables read one source: `ctx.shortcuts.catalog`, the same observable the
- * shipped shortcut editor uses, so the page cannot drift from the real
- * bindings.
+ * Both tables read the registry's observables: `ctx.shortcuts.catalog` and
+ * `ctx.shortcuts.fixedCatalog`, the same sources the shipped shortcut editor
+ * uses, so the page cannot drift from the real bindings.
  *
  * ## Recording
  *
@@ -25,10 +29,16 @@
  * (`ctx.shortcuts.recording(true)`) — without that, on Desktop the native
  * keyboard bridge would swallow the very stroke being recorded.
  *
- * Releasing the first non-modifier key saves, which matches the shipped
- * editor's behaviour: a combination is complete once its last ordinary key is
- * released. Escape cancels; Tab or moving focus outside the row leaves the
- * recorder rather than being recorded as a bare key.
+ * On Web and Linux a combination is a single non-modifier key with at least one
+ * modifier; it saves on keydown, as before. On Desktop Windows and macOS the
+ * registry admits a bare key and one or two distinct non-modifier keys with
+ * 0–4 modifiers, so the recorder tracks keydown/keyup: two keys pressed while
+ * the first is still held form a chord, releasing the first-pressed
+ * non-modifier key commits the current combination, and a third non-modifier
+ * key is refused with `row.tooManyKeys`. A sequential press (release the first
+ * key before pressing the next) commits the single key on that first release.
+ * Escape cancels; Tab or moving focus outside the row leaves the recorder.
+ * Auto-repeat is ignored and modifier-only presses never commit.
  *
  * ## Search and the reference disclosure
  *
@@ -385,7 +395,7 @@ function PreferenceRow(props) {
 }
 
 /**
- * Build the keydown handler used while a row is recording.
+ * Read the literal modifier set of one keyboard event.
  *
  * The modifiers are recorded literally — `control`, `alt`, `shift`, `meta` —
  * rather than collapsed into `primary`. `primary` expands to <kbd>Cmd</kbd> on
@@ -394,49 +404,113 @@ function PreferenceRow(props) {
  * defaults are written literally for the same reason, and the two must agree or
  * a recorded binding would not match the one it replaces.
  *
- * @param props - Recorder state and callbacks.
- * @returns The handler.
+ * @param event - A keyboard event-like object.
+ * @returns Modifiers in the registry's canonical order.
  */
-function makeRecorder(props) {
-  const { onCommit, onCancel, t } = props
-  return (event) => {
+function modifiersOf(event) {
+  const modifiers = []
+  if (event.ctrlKey) modifiers.push('control')
+  if (event.altKey) modifiers.push('alt')
+  if (event.shiftKey) modifiers.push('shift')
+  if (event.metaKey) modifiers.push('meta')
+  return modifiers
+}
+
+/**
+ * Build the keydown/keyup handlers used while a row is recording.
+ *
+ * Web and Linux keep the original keydown-only rule: one non-modifier key with
+ * at least one modifier. Desktop Windows and macOS add the 0.4.0 chord rules:
+ * one or two distinct non-modifier keys with 0–4 modifiers. On those desktops
+ * the combination is committed when the first-pressed non-modifier key is
+ * released; a keydown for a third non-modifier key is refused with
+ * `row.tooManyKeys`. Modifier-only presses and auto-repeat never commit, and
+ * Escape/Tab still cancel.
+ *
+ * @param props - Recorder callbacks, locale reader, and whether the desktop
+ * chord rules apply.
+ * @returns The `keydown` and `keyup` handlers to attach while recording.
+ */
+export function makeRecorder(props) {
+  const { onCommit, onCancel, t, desktopChords = false } = props
+  let pressed = []
+  let modifiers = []
+  let finished = false
+
+  const keydown = (event) => {
+    if (finished) return
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
+      finished = true
       onCancel()
       return
     }
     // Tab is navigation, not a combination: leave the recorder without
     // recording the key that only exists to move focus.
     if (event.key === 'Tab') {
+      finished = true
       onCancel()
       return
     }
-    if (MODIFIER_CODES.has(event.code)) return
-    // Holding a key must not commit the same combination over and over.
-    if (event.repeat) {
+
+    if (!desktopChords) {
+      if (MODIFIER_CODES.has(event.code)) return
+      // Holding a key must not commit the same combination over and over.
+      if (event.repeat) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
       event.preventDefault()
       event.stopPropagation()
+      const current = modifiersOf(event)
+      // A Web/Linux combination needs at least one modifier; a bare key would
+      // collide with ordinary typing in the composer.
+      if (current.length === 0) {
+        finished = true
+        onCommit(undefined, t('row.needsModifier'))
+        return
+      }
+      finished = true
+      onCommit({ code: event.code, modifiers: current })
       return
     }
 
     event.preventDefault()
     event.stopPropagation()
-
-    const modifiers = []
-    if (event.ctrlKey) modifiers.push('control')
-    if (event.altKey) modifiers.push('alt')
-    if (event.shiftKey) modifiers.push('shift')
-    if (event.metaKey) modifiers.push('meta')
-
-    // A combination needs at least one modifier; a bare key would collide with
-    // ordinary typing in the composer.
-    if (modifiers.length === 0) {
-      onCommit(undefined, t('row.needsModifier'))
+    if (event.repeat) return
+    // A modifier on its own is never a complete combination.
+    if (MODIFIER_CODES.has(event.code)) return
+    if (pressed.includes(event.code)) return
+    if (pressed.length >= 2) {
+      finished = true
+      onCommit(undefined, t('row.tooManyKeys'))
       return
     }
-    onCommit({ code: event.code, modifiers })
+    pressed = [...pressed, event.code]
+    modifiers = modifiersOf(event)
   }
+
+  const keyup = (event) => {
+    if (!desktopChords) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (finished) return
+    if (MODIFIER_CODES.has(event.code)) return
+    // Only releasing the first-pressed non-modifier key completes the gesture;
+    // releasing the second key first keeps the chord pending.
+    if (pressed.length === 0 || event.code !== pressed[0]) return
+    finished = true
+    const codes = [...pressed]
+    onCommit({
+      code: codes[0],
+      ...(codes[1] === undefined ? {} : { secondCode: codes[1] }),
+      modifiers: [...modifiers]
+    })
+  }
+
+  return { keydown, keyup }
 }
 
 /**
@@ -451,7 +525,7 @@ function makeRecorder(props) {
  * @returns The row.
  */
 function EditableRow(props) {
-  const { row, t, recordingId, setRecordingId, save, describeBinding, nameOf } = props
+  const { row, t, recordingId, setRecordingId, save, describeBinding, nameOf, desktopChords } = props
   const [feedback, setFeedback] = useState(undefined)
   const [busy, setBusy] = useState(false)
   const active = recordingId === row.id
@@ -492,12 +566,14 @@ function EditableRow(props) {
 
   useEffect(() => {
     if (!active) return undefined
-    const handler = makeRecorder({ onCommit: commit, onCancel: cancel, t })
-    window.addEventListener('keydown', handler, true)
+    const recorder = makeRecorder({ onCommit: commit, onCancel: cancel, t, desktopChords: desktopChords === true })
+    window.addEventListener('keydown', recorder.keydown, true)
+    if (desktopChords === true) window.addEventListener('keyup', recorder.keyup, true)
     return () => {
-      window.removeEventListener('keydown', handler, true)
+      window.removeEventListener('keydown', recorder.keydown, true)
+      if (desktopChords === true) window.removeEventListener('keyup', recorder.keyup, true)
     }
-  }, [active, commit, cancel, t])
+  }, [active, commit, cancel, t, desktopChords])
 
   // Moving focus outside the row leaves the recorder: a field the user clicked
   // must receive typing, not a recorded combination.
@@ -695,6 +771,18 @@ function Section(props) {
   )
 }
 
+const EMPTY_FIXED_CATALOG = Object.freeze([])
+
+/** Subscribe no-op for a service that does not publish a fixed catalog. */
+function subscribeNoFixed() {
+  return () => {}
+}
+
+/** Stable empty snapshot for a service that does not publish a fixed catalog. */
+function getNoFixed() {
+  return EMPTY_FIXED_CATALOG
+}
+
 /**
  * Build the page component.
  *
@@ -718,6 +806,13 @@ export function createSettingsPage(service) {
 
     const catalog = useSyncExternalStore(service.subscribeCatalog, service.getCatalog, service.getCatalog)
     const prefs = useSyncExternalStore(service.subscribePrefs, service.getPrefs, service.getPrefs)
+    const fixedCatalog = useSyncExternalStore(
+      service.subscribeFixedCatalog ?? subscribeNoFixed,
+      service.getFixedCatalog ?? getNoFixed,
+      service.getFixedCatalog ?? getNoFixed
+    )
+    const desktopChords =
+      service.runtime === 'desktop' && (service.platform === 'windows' || service.platform === 'macos')
 
     useEffect(() => {
       if (typeof document === 'undefined') return undefined
@@ -746,8 +841,9 @@ export function createSettingsPage(service) {
     const others = useMemo(() => {
       void catalog
       void prefs
+      void fixedCatalog
       return typeof service.foreignRows === 'function' ? service.foreignRows() : []
-    }, [catalog, prefs, service])
+    }, [catalog, prefs, fixedCatalog, service])
 
     const fixed = useMemo(
       () => (typeof service.fixedKeys === 'function' ? service.fixedKeys() : []),
@@ -765,8 +861,12 @@ export function createSettingsPage(service) {
         const label = labelText(row?.label)
         if (label !== '') map.set(row.id, label)
       }
+      for (const row of Array.isArray(fixedCatalog) ? fixedCatalog : []) {
+        const label = labelText(row?.label)
+        if (label !== '') map.set(row.id, label)
+      }
       return map
-    }, [catalog, rows])
+    }, [catalog, rows, fixedCatalog])
 
     const nameOf = useCallback((id) => labelsById.get(id) ?? id, [labelsById])
 
@@ -832,7 +932,8 @@ export function createSettingsPage(service) {
                       setRecordingId,
                       save: service.saveBinding,
                       describeBinding: service.describeBinding,
-                      nameOf
+                      nameOf,
+                      desktopChords
                     })
                   )
                 )

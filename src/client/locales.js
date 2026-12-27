@@ -36,7 +36,7 @@ export const en = {
     'This window has no default for {count} shortcuts: DSH does not admit their desktop combinations on the web, so the plugin declares them for the desktop app only. Choose Change to assign one here.',
   'section.core.title': 'Application shortcuts',
   'section.core.description':
-    'Shortcuts from other plugins and from DSH itself. Read-only here; each stays owned by its own settings.',
+    'Shortcuts from other plugins and from DSH itself, including read-only fixed actions. Read-only here; each stays owned by its own settings.',
   'section.core.expand': 'Show all {count}',
   'section.core.collapse': 'Hide',
   'section.input.title': 'Input behaviour',
@@ -57,6 +57,7 @@ export const en = {
   'row.unsupported': 'Not available here',
   'row.unsupportedKey': 'That key cannot be assigned',
   'row.needsModifier': 'A shortcut needs at least one modifier key',
+  'row.tooManyKeys': 'A shortcut can use at most two non-modifier keys',
   'row.edit': 'Change binding for {label}',
   'row.removeLabel': 'Clear the binding for {label}',
   'row.restoreLabel': 'Restore the default binding for {label}',
@@ -69,7 +70,7 @@ export const en = {
     'Sends with Ctrl+Enter, inserts a line break with Enter, and uses the complementary Queue or Steer action with Shift+Enter.',
   'input.takeover.label': 'Use Ctrl+/ to open this page',
   'input.takeover.description':
-    'Takes Ctrl+/ from the built-in shortcut reference. Turn it off to restore the original binding.',
+    'Takes Ctrl+/ from the built-in shortcut reference. While that reference is open, Ctrl+/ closes it instead. Turn it off to restore the original binding.',
 
   // Save feedback.
   'status.failed': 'The application did not accept the change.',
@@ -91,6 +92,8 @@ export const en = {
 
   // Runtime feedback.
   'toast.permission': 'Permission mode: {name}',
+  'toast.permissionRisky':
+    'Not switched to {name}: confirm the risk in the permission picker or with /permission.',
   'toast.permissionUnavailable': 'Permission modes are unavailable in this session.',
   'toast.noSession': 'No session is open.',
   'toast.effortUp': 'Reasoning effort: {name}',
@@ -123,7 +126,7 @@ export const zh = {
   'section.plugin.description': '本插件提供的快捷键。点击某一行或「修改」，再按下新的组合键。',
   'section.plugin.unboundNote': '当前窗口有 {count} 个快捷键没有默认值：DSH 的浏览器规则不接受这些桌面组合，所以插件只在桌面应用里声明了它们。选择「修改」可为当前窗口指定组合键。',
   'section.core.title': '应用快捷键',
-  'section.core.description': '来自其他插件与 DSH 本身的快捷键。此处只读，仍由各自的设置页管理。',
+  'section.core.description': '来自其他插件与 DSH 本身的快捷键，包括只读的固定动作。此处只读，仍由各自的设置页管理。',
   'section.core.expand': '展开全部 {count} 个',
   'section.core.collapse': '收起',
   'section.input.title': '输入行为',
@@ -143,6 +146,7 @@ export const zh = {
   'row.unsupported': '当前环境不可用',
   'row.unsupportedKey': '该按键无法被指定',
   'row.needsModifier': '快捷键至少需要一个修饰键',
+  'row.tooManyKeys': '快捷键最多只能使用两个非修饰键',
   'row.edit': '修改「{label}」的按键',
   'row.removeLabel': '清除「{label}」的按键',
   'row.restoreLabel': '恢复「{label}」的默认按键',
@@ -153,7 +157,7 @@ export const zh = {
   'input.optimize.description':
     'Ctrl+Enter 发送消息，Enter 换行，Shift+Enter 使用互补的 Queue／Steer 方式。',
   'input.takeover.label': '用 Ctrl+/ 打开本页',
-  'input.takeover.description': '接管原本属于 DSH 快捷键速查的 Ctrl+/。关闭后恢复原绑定。',
+  'input.takeover.description': '接管原本属于 DSH 快捷键速查的 Ctrl+/。速查面板打开时，Ctrl+/ 会关闭该面板。关闭后恢复原绑定。',
 
   'status.failed': '应用没有接受这次修改。',
   'status.stale': '另一处修改先保存了，这次没有生效，请重试。',
@@ -171,6 +175,7 @@ export const zh = {
   'command.toggleTodos': '展开或收起任务清单',
 
   'toast.permission': '权限模式：{name}',
+  'toast.permissionRisky': '未切换到「{name}」：请在权限选择器中确认风险，或使用 /permission 命令启用。',
   'toast.permissionUnavailable': '当前会话无法使用权限模式。',
   'toast.noSession': '当前没有打开的会话。',
   'toast.effortUp': '思考强度：{name}',

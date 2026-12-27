@@ -3,10 +3,9 @@
  * normalization of a recorded combination.
  *
  * The shell-classification and fallback-table cases that used to live here are
- * gone with the code they pinned: DSH 0.3.0 marks the Desktop document from its
- * preload and provides the native keyboard bridge, so the shortcut registry
- * classifies the window correctly and this plugin no longer delivers bindings
- * itself. What is left is what the registry is handed.
+ * gone with the code they pinned: DSH 0.4.0 classifies the window itself and
+ * owns every binding, including two-key chords (`secondCode`) and fixed
+ * actions. What is left is what the registry is handed.
  *
  * The default table is the plugin's whole shortcut surface, so a typo in it
  * would only ever be noticed by a user whose key silently does nothing. These
@@ -51,6 +50,30 @@ describe('normalizeBinding', () => {
     assert.deepEqual(binding, { code: 'KeyA', modifiers: ['control', 'alt', 'shift', 'meta'] })
   })
 
+  it('preserves secondCode and sorts both codes the way the registry does', () => {
+    assert.deepEqual(
+      normalizeBinding({ code: 'KeyK', secondCode: 'KeyC', modifiers: ['shift', 'control'] }, 'windows'),
+      { code: 'KeyC', secondCode: 'KeyK', modifiers: ['control', 'shift'] }
+    )
+    assert.deepEqual(
+      normalizeBinding({ code: 'KeyC', secondCode: 'KeyK', modifiers: ['control'] }, 'windows'),
+      { code: 'KeyC', secondCode: 'KeyK', modifiers: ['control'] }
+    )
+    assert.deepEqual(normalizeBinding({ code: 'KeyK', secondCode: 'Digit2', modifiers: [] }, 'windows'), {
+      code: 'Digit2',
+      secondCode: 'KeyK',
+      modifiers: []
+    })
+  })
+
+  it('keeps a duplicate code for describeBinding to reject instead of dropping it', () => {
+    assert.deepEqual(normalizeBinding({ code: 'KeyK', secondCode: 'KeyK', modifiers: ['control'] }, 'windows'), {
+      code: 'KeyK',
+      secondCode: 'KeyK',
+      modifiers: ['control']
+    })
+  })
+
   it('expands primary per platform', () => {
     assert.deepEqual(normalizeBinding({ code: 'Slash', modifiers: ['primary'] }, 'windows'), {
       code: 'Slash',
@@ -58,6 +81,11 @@ describe('normalizeBinding', () => {
     })
     assert.deepEqual(normalizeBinding({ code: 'Slash', modifiers: ['primary'] }, 'macos'), {
       code: 'Slash',
+      modifiers: ['meta']
+    })
+    assert.deepEqual(normalizeBinding({ code: 'Slash', secondCode: 'KeyK', modifiers: ['primary'] }, 'macos'), {
+      code: 'KeyK',
+      secondCode: 'Slash',
       modifiers: ['meta']
     })
   })
@@ -75,9 +103,11 @@ describe('normalizeBinding', () => {
   })
 
   it('does not mutate the binding it was given', () => {
-    const original = { code: 'KeyQ', modifiers: ['shift', 'control'] }
+    const original = { code: 'KeyQ', secondCode: 'KeyW', modifiers: ['shift', 'control'] }
     normalizeBinding(original, 'windows')
     assert.deepEqual(original.modifiers, ['shift', 'control'])
+    assert.equal(original.code, 'KeyQ')
+    assert.equal(original.secondCode, 'KeyW')
   })
 })
 
@@ -97,6 +127,7 @@ describe('DEFAULT_BINDINGS', () => {
     for (const [id, profiles] of Object.entries(DEFAULT_BINDINGS)) {
       for (const [profile, declared] of Object.entries(profiles)) {
         assert.match(declared.code, PATTERNED_CODE, `${id} declares ${profile} with code ${declared.code}`)
+        assert.equal(declared.secondCode, undefined, `${id} declares ${profile} with an unexpected secondCode`)
         assert.ok(
           Array.isArray(declared.modifiers) && declared.modifiers.length > 0,
           `${id} declares ${profile} without a modifier`

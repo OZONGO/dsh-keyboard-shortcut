@@ -1,15 +1,22 @@
 /**
  * Unit tests for permission-mode cycling.
  *
- * The two properties worth pinning are that the cycle follows whatever the Host
- * advertises rather than a hardcoded triple, and that a session sitting on an
- * unlisted value still advances instead of stalling.
+ * The properties worth pinning are that the cycle follows whatever the Host
+ * advertises rather than a hardcoded triple, that a session sitting on an
+ * unlisted value still advances instead of stalling, that protected presets
+ * (`danger-full-access`, `auto`) are never switched to silently, and that a new
+ * Host connection generation drops the cached catalog.
  */
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { cyclePermissionMode, createPermissionCatalog, readPermissionMode } from '../src/client/permission-cycle.js'
+import {
+  cyclePermissionMode,
+  createPermissionCatalog,
+  isRiskyPermission,
+  readPermissionMode
+} from '../src/client/permission-cycle.js'
 
 /**
  * Build a Remote namespace stub.
@@ -17,22 +24,24 @@ import { cyclePermissionMode, createPermissionCatalog, readPermissionMode } from
  * @param options - Catalog contents and failure behaviour.
  * @param options.options - Advertised preset keys.
  * @param options.fail - When true, the read returns a Remote failure.
- * @returns The namespace plus a call counter.
+ * @returns The namespace plus call counters.
  */
 function remoteStub({ options = ['read-only', 'workspace-write', 'danger-full-access'], fail = false } = {}) {
-  const state = { reads: 0, listeners: [] }
+  const state = { reads: 0, listeners: [], unsubscribed: 0, options: [...options], fail }
   return {
     state,
     namespace: {
       catalog: async () => {
         state.reads += 1
-        if (fail) return { ok: false, error: { code: 'x', message: 'y' } }
-        return { ok: true, value: { options: options.map((value) => ({ value, name: value })) } }
+        if (state.fail) return { ok: false, error: { code: 'x', message: 'y' } }
+        return { ok: true, value: { options: state.options.map((value) => ({ value, name: value })) } }
       }
     },
     on(event, listener) {
       state.listeners.push({ event, listener })
-      return () => {}
+      return () => {
+        state.unsubscribed += 1
+      }
     }
   }
 }
@@ -40,24 +49,46 @@ function remoteStub({ options = ['read-only', 'workspace-write', 'danger-full-ac
 /**
  * Build a context carrying a Remote namespace.
  *
- * The namespace is exposed only under its fully qualified Cordis service name,
- * `remote.permissionPresets`, exactly as the gateway registers it. A context
- * that instead handed the namespace back as a property of the `remote` object
- * would be kinder than Cordis: reading `ctx.get('remote').permissionPresets`
- * throws unless the plugin declared it in `inject`, which is what made the
- * permission shortcut report "permission modes are unavailable" while the
- * on-screen picker kept working. This stub preserves the real failure mode.
+ * DSH 0.4.0 registers the namespace under the colon-qualified Cordis service
+ * name `remote:permissionPresets`. The old dotted alias is deliberately not
+ * exposed here: this plugin supports the 0.4.x line only and has no dotted
+ * fallback.
  *
  * @param remote - A stub from {@link remoteStub}.
+ * @param extra - Additional services exposed through `ctx.get`.
  * @returns The context.
  */
-function ctxWith(remote) {
+function ctxWith(remote, extra = {}) {
   const services = {
     remote: { $on: remote.on },
-    'remote.permissionPresets': remote.namespace
+    'remote:permissionPresets': remote.namespace,
+    ...extra
   }
   return {
     get: (name) => services[name]
+  }
+}
+
+/**
+ * Build an observable connection-generation stub.
+ *
+ * @returns The generation service plus its listeners and unsubscribe counter.
+ */
+function generationStub() {
+  const state = { listeners: [], unsubscribed: 0 }
+  return {
+    state,
+    generation: {
+      subscribe(listener) {
+        state.listeners.push(listener)
+        return () => {
+          state.unsubscribed += 1
+        }
+      }
+    },
+    fire() {
+      for (const listener of [...state.listeners]) listener()
+    }
   }
 }
 
@@ -84,6 +115,11 @@ function sessionWith(current, options = {}) {
   }
 }
 
+/** Let the latest-wins catalog read settle. */
+function settle() {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
 describe('readPermissionMode', () => {
   it('reads the projection value', () => {
     const { session } = sessionWith('workspace-write')
@@ -95,25 +131,70 @@ describe('readPermissionMode', () => {
   })
 })
 
+describe('isRiskyPermission', () => {
+  it('marks exactly the presets the picker risk-gates', () => {
+    assert.equal(isRiskyPermission('danger-full-access'), true)
+    assert.equal(isRiskyPermission('auto'), true)
+    assert.equal(isRiskyPermission('workspace-write'), false)
+    assert.equal(isRiskyPermission('read-only'), false)
+    assert.equal(isRiskyPermission('custom'), false)
+  })
+})
+
 describe('cyclePermissionMode', () => {
-  it('advances to the next advertised mode', async () => {
+  it('advances to the next safe advertised mode', async () => {
     const remote = remoteStub()
     const catalog = createPermissionCatalog(ctxWith(remote))
     await catalog.load()
     const { session, commands } = sessionWith('read-only')
-    const next = await cyclePermissionMode({ get: ctxWith(remote).get }, catalog, session)
-    assert.equal(next.value, 'workspace-write')
+    const outcome = await cyclePermissionMode(ctxWith(remote), catalog, session)
+    assert.equal(outcome.status, 'applied')
+    assert.equal(outcome.option.value, 'workspace-write')
     assert.deepEqual(commands, ['/permission workspace-write'])
   })
 
-  it('wraps from the last mode to the first', async () => {
+  it('does not switch to danger-full-access and runs no command', async () => {
+    const remote = remoteStub()
+    const catalog = createPermissionCatalog(ctxWith(remote))
+    await catalog.load()
+    const { session, commands } = sessionWith('workspace-write')
+    const outcome = await cyclePermissionMode(ctxWith(remote), catalog, session)
+    assert.equal(outcome.status, 'risky')
+    assert.equal(outcome.option.value, 'danger-full-access')
+    assert.deepEqual(commands, [], 'a protected preset must not be applied by the shortcut')
+    assert.equal(readPermissionMode(session), 'workspace-write', 'the current mode must stay unchanged')
+  })
+
+  it('does not switch to auto and runs no command', async () => {
+    const remote = remoteStub({ options: ['read-only', 'auto'] })
+    const catalog = createPermissionCatalog(ctxWith(remote))
+    await catalog.load()
+    const { session, commands } = sessionWith('read-only')
+    const outcome = await cyclePermissionMode(ctxWith(remote), catalog, session)
+    assert.equal(outcome.status, 'risky')
+    assert.equal(outcome.option.value, 'auto')
+    assert.deepEqual(commands, [])
+  })
+
+  it('keeps protected presets in the advertised catalog', async () => {
+    const remote = remoteStub({ options: ['read-only', 'danger-full-access', 'auto'] })
+    const catalog = createPermissionCatalog(ctxWith(remote))
+    await catalog.load()
+    assert.deepEqual(
+      catalog.get().map((option) => option.value),
+      ['read-only', 'danger-full-access', 'auto']
+    )
+  })
+
+  it('allows leaving a protected mode for a safe one', async () => {
     const remote = remoteStub()
     const ctx = ctxWith(remote)
     const catalog = createPermissionCatalog(ctx)
     await catalog.load()
     const { session, commands } = sessionWith('danger-full-access')
-    const next = await cyclePermissionMode(ctx, catalog, session)
-    assert.equal(next.value, 'read-only')
+    const outcome = await cyclePermissionMode(ctx, catalog, session)
+    assert.equal(outcome.status, 'applied')
+    assert.equal(outcome.option.value, 'read-only')
     assert.deepEqual(commands, ['/permission read-only'])
   })
 
@@ -125,20 +206,44 @@ describe('cyclePermissionMode', () => {
     const catalog = createPermissionCatalog(ctx)
     await catalog.load()
     const { session, commands } = sessionWith('trusted')
-    const next = await cyclePermissionMode(ctx, catalog, session)
-    assert.equal(next.value, 'auto')
-    assert.deepEqual(commands, ['/permission auto'])
+    const outcome = await cyclePermissionMode(ctx, catalog, session)
+    assert.equal(outcome.status, 'risky')
+    assert.equal(outcome.option.value, 'auto')
+    assert.deepEqual(commands, [])
+
+    const safe = remoteStub({ options: ['locked-down', 'trusted'] })
+    const safeCtx = ctxWith(safe)
+    const safeCatalog = createPermissionCatalog(safeCtx)
+    await safeCatalog.load()
+    const safeSession = sessionWith('trusted')
+    const applied = await cyclePermissionMode(safeCtx, safeCatalog, safeSession.session)
+    assert.equal(applied.status, 'applied')
+    assert.equal(applied.option.value, 'locked-down')
+    assert.deepEqual(safeSession.commands, ['/permission locked-down'])
   })
 
-  it('advances from an unlisted current value to the first option', async () => {
+  it('advances from an unlisted current value to a safe first option', async () => {
     const remote = remoteStub()
     const ctx = ctxWith(remote)
     const catalog = createPermissionCatalog(ctx)
     await catalog.load()
     const { session, commands } = sessionWith('custom')
-    const next = await cyclePermissionMode(ctx, catalog, session)
-    assert.equal(next.value, 'read-only')
+    const outcome = await cyclePermissionMode(ctx, catalog, session)
+    assert.equal(outcome.status, 'applied')
+    assert.equal(outcome.option.value, 'read-only')
     assert.deepEqual(commands, ['/permission read-only'])
+  })
+
+  it('blocks an unknown current value when the first option is protected', async () => {
+    const remote = remoteStub({ options: ['danger-full-access', 'read-only'] })
+    const ctx = ctxWith(remote)
+    const catalog = createPermissionCatalog(ctx)
+    await catalog.load()
+    const { session, commands } = sessionWith('custom')
+    const outcome = await cyclePermissionMode(ctx, catalog, session)
+    assert.equal(outcome.status, 'risky')
+    assert.equal(outcome.option.value, 'danger-full-access')
+    assert.deepEqual(commands, [])
   })
 
   it('refuses an empty catalog rather than looping', async () => {
@@ -170,25 +275,23 @@ describe('cyclePermissionMode', () => {
 })
 
 describe('createPermissionCatalog', () => {
-  it('resolves the namespace as the qualified service, not a Remote property', async () => {
-    // Cordis registers each Remote namespace as the service `remote.<name>`.
-    // Reading it as a property of the `remote` service is rewritten into the
-    // very same look-up, which THROWS for a plugin that did not declare it in
-    // `inject` — and the `try/catch` in this module then swallowed that throw
-    // into `undefined`, so every permission keypress reported "unavailable".
-    // The stub below hands the namespace back only the old, wrong way.
+  it('resolves the colon-qualified 0.4.0 service, not the removed dotted name', async () => {
     const remote = remoteStub()
     const legacy = {
       get: (name) =>
-        name === 'remote' ? { permissionPresets: remote.namespace, $on: remote.on } : undefined
+        name === 'remote'
+          ? { permissionPresets: remote.namespace, $on: remote.on }
+          : name === 'remote.permissionPresets'
+            ? remote.namespace
+            : undefined
     }
     const catalog = createPermissionCatalog(legacy)
     await catalog.load()
-    assert.equal(catalog.get(), undefined, 'a property-style namespace must not satisfy the read')
+    assert.equal(catalog.get(), undefined, 'only remote:permissionPresets may satisfy the read')
     assert.match(String(catalog.failure()), /not available/u)
   })
 
-  it('reads the catalog through the qualified service name', async () => {
+  it('reads the catalog through the colon-qualified service name', async () => {
     const remote = remoteStub()
     const catalog = createPermissionCatalog(ctxWith(remote))
     await catalog.load()
@@ -213,6 +316,68 @@ describe('createPermissionCatalog', () => {
     // first, which is the property under test.
     assert.deepEqual(order[0], 'on:permission-presets/catalog-changed')
     assert.equal(order[1], 'read')
+  })
+
+  it('clears the cache and reloads when the connection generation changes', async () => {
+    const remote = remoteStub({ options: ['read-only', 'workspace-write', 'danger-full-access'] })
+    const generation = generationStub()
+    const catalog = createPermissionCatalog(ctxWith(remote, { connection: { generation: generation.generation } }))
+    await settle()
+    assert.equal(catalog.get().length, 3)
+    assert.equal(remote.state.reads, 1)
+
+    remote.state.options = ['read-only']
+    generation.fire()
+    assert.equal(catalog.get(), undefined, 'a generation change drops the old catalog immediately')
+    await settle()
+    assert.deepEqual(
+      catalog.get().map((option) => option.value),
+      ['read-only']
+    )
+    assert.equal(remote.state.reads, 2)
+    assert.equal(catalog.failure(), undefined)
+  })
+
+  it('resets a previous failure on a generation change', async () => {
+    const remote = remoteStub({ fail: true })
+    const generation = generationStub()
+    const catalog = createPermissionCatalog(ctxWith(remote, { connection: { generation: generation.generation } }))
+    await settle()
+    assert.equal(catalog.get(), undefined)
+    assert.match(String(catalog.failure()), /x: y/u)
+
+    remote.state.fail = false
+    remote.state.options = ['workspace-write']
+    generation.fire()
+    await settle()
+    assert.equal(catalog.failure(), undefined, 'the old failure must not leak across generations')
+    assert.deepEqual(
+      catalog.get().map((option) => option.value),
+      ['workspace-write']
+    )
+  })
+
+  it('dispose unsubscribes from both the catalog event and the generation', async () => {
+    const remote = remoteStub()
+    const generation = generationStub()
+    const catalog = createPermissionCatalog(ctxWith(remote, { connection: { generation: generation.generation } }))
+    await settle()
+    const before = remote.state.reads
+    catalog.dispose()
+    assert.equal(remote.state.unsubscribed, 1, 'the catalog-changed listener must be released')
+    assert.equal(generation.state.unsubscribed, 1, 'the generation listener must be released')
+    generation.fire()
+    await settle()
+    assert.equal(remote.state.reads, before, 'a disposed reader must not reload')
+  })
+
+  it('works without a connection service', async () => {
+    const remote = remoteStub()
+    const catalog = createPermissionCatalog(ctxWith(remote))
+    await catalog.load()
+    assert.equal(catalog.get().length, 3)
+    catalog.dispose()
+    assert.equal(remote.state.unsubscribed, 1)
   })
 
   it('reports a Remote failure without throwing', async () => {

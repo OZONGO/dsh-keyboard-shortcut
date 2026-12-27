@@ -1,11 +1,12 @@
 /**
- * Unit tests for the Ctrl+/ reconciliation.
+ * Unit tests for the Ctrl+/ reconciliation, the settings-navigation path, and
+ * the shortcut-reference modal close helper.
  *
- * This is the one place the plugin writes into another command's binding, and
- * the write order is load-bearing: the preference layer rejects claiming a
- * combination that is still held, so the built-in must be cleared first. These
- * tests pin that order, the refusal to fight a user's own pinning, and the
- * outcome contract.
+ * The reconciliation writes into another command's binding, and the write order
+ * is load-bearing: the preference layer rejects claiming a combination that is
+ * still held, so the built-in must be cleared first. These tests pin that order,
+ * the refusal to fight a user's own pinning, the wait for a late-registered
+ * built-in, and the outcome contract.
  *
  * The outcome contract: a classification describes the *end state*, not whether
  * a write happened. `'done'` means the wanted state holds — by reading, by
@@ -16,7 +17,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { reconcileShortcutKey } from '../src/client/open-settings.js'
+import {
+  closeShortcutReference,
+  openShortcutSection,
+  reconcileShortcutKey,
+  SECTION_ID
+} from '../src/client/open-settings.js'
 
 /** The combination under test, as the preference layer stores it. */
 const PRIMARY_SLASH = { code: 'Slash', modifiers: ['control'] }
@@ -32,17 +38,19 @@ const CLEAR = { type: 'set', id: 'shortcuts.open', binding: null }
  *
  * @param rows - Catalog rows to publish.
  * @param options - Edit behaviour.
- * @returns The context plus the recorded edits.
+ * @returns The context, the recorded edits, and the mutable catalog state.
  */
 function contextWith(rows, options = {}) {
   const edits = []
+  const state = { rows: [...rows] }
   let revision = 0
   return {
     edits,
+    state,
     context: {
       slots: { entries: () => [] },
       shortcuts: {
-        catalog: { getSnapshot: () => rows, subscribe: () => () => {} },
+        catalog: { getSnapshot: () => state.rows, subscribe: () => () => {} },
         config: { getSnapshot: () => ({ status: options.status ?? 'ready', revision: `rev-${revision}` }) },
         async edit(operation) {
           edits.push(operation)
@@ -123,16 +131,46 @@ describe('reconcileShortcutKey, takeover enabled', () => {
     assert.deepEqual(edits, [CLAIM], 'the built-in must be left where the user put it')
   })
 
-  it('claims the combination when the built-in is not mounted at all', async () => {
-    const { context, edits } = contextWith([row('keyboard-shortcut.open')])
+  it('waits for a late-registered built-in instead of claiming first', async () => {
+    // The shortcut-reference plugin may register after this one. Claiming the
+    // key while `shortcuts.open` is missing would leave both commands holding
+    // it, so the reconciliation reports not-registered and writes nothing.
+    const { context, edits, state } = contextWith([row('keyboard-shortcut.open')])
+    assert.equal(await reconcileShortcutKey(context, true), 'not-registered')
+    assert.deepEqual(edits, [], 'nothing may be written before the built-in exists')
+
+    // Once the built-in appears, the same call clears it first, then claims.
+    state.rows.push(BUILTIN_DEFAULT)
     assert.equal(await reconcileShortcutKey(context, true), 'done')
-    assert.deepEqual(edits, [CLAIM])
+    assert.deepEqual(edits, [CLEAR, CLAIM])
+  })
+
+  it('clears a built-in that registered after this plugin had already claimed', async () => {
+    // An earlier run could have claimed the key before the built-in mounted;
+    // the late built-in's default would then conflict with our explicit
+    // override. Reconciling must write the built-in's explicit null override.
+    const { context, edits, state } = contextWith([MINE_BOUND])
+    assert.equal(await reconcileShortcutKey(context, true), 'not-registered')
+    assert.deepEqual(edits, [])
+    state.rows.push(BUILTIN_DEFAULT)
+    assert.equal(await reconcileShortcutKey(context, true), 'done')
+    assert.deepEqual(edits, [CLEAR])
   })
 
   it('claims the combination when the built-in is unbound without an override', async () => {
     const { context, edits } = contextWith([row('keyboard-shortcut.open'), row('shortcuts.open', { binding: null })])
     assert.equal(await reconcileShortcutKey(context, true), 'done')
     assert.deepEqual(edits, [CLAIM])
+  })
+
+  it('does not treat a two-key chord containing Slash as the wanted binding', async () => {
+    const chord = { code: 'Slash', secondCode: 'KeyK', modifiers: ['control'] }
+    const { context, edits } = contextWith([
+      row('keyboard-shortcut.open', { binding: chord, modified: true }),
+      BUILTIN_DEFAULT
+    ])
+    assert.equal(await reconcileShortcutKey(context, true), 'done')
+    assert.deepEqual(edits, [CLEAR, CLAIM], 'the chord must be replaced by the exact single-key binding')
   })
 })
 
@@ -151,6 +189,12 @@ describe('reconcileShortcutKey, takeover disabled', () => {
       { type: 'reset', id: 'shortcuts.open' }
     ])
     assert.equal(edits[0].id, 'keyboard-shortcut.open', 'releasing ours first avoids a transient conflict')
+  })
+
+  it('releases our override even when the built-in is not registered', async () => {
+    const { context, edits } = contextWith([MINE_BOUND])
+    assert.equal(await reconcileShortcutKey(context, false), 'done')
+    assert.deepEqual(edits, [{ type: 'reset', id: 'keyboard-shortcut.open' }])
   })
 
   it('reports a refused restore', async () => {
@@ -181,5 +225,114 @@ describe('reconcileShortcutKey, not ready', () => {
   it('surfaces a refused write', async () => {
     const { context } = contextWith([row('keyboard-shortcut.open'), BUILTIN_DEFAULT], { failWith: 'conflict' })
     assert.equal(await reconcileShortcutKey(context, true), 'conflict')
+  })
+})
+
+describe('openShortcutSection', () => {
+  it('uses the public settingsNavigation service and ignores the old slot handle', async () => {
+    const calls = []
+    const ctx = {
+      get(name) {
+        if (name === 'settingsNavigation') {
+          return {
+            open: (target) => {
+              calls.push(target)
+            }
+          }
+        }
+        return undefined
+      },
+      slots: {
+        entries() {
+          throw new Error('the old sidebar.settings store handle must not be read')
+        }
+      }
+    }
+    assert.equal(await openShortcutSection(ctx), true)
+    assert.deepEqual(calls, [{ section: SECTION_ID }])
+  })
+
+  it('returns false silently when the Settings shell is not mounted', async () => {
+    const ctx = {
+      get: () => undefined,
+      slots: {
+        entries() {
+          throw new Error('the old slot fallback must be gone')
+        }
+      }
+    }
+    assert.equal(await openShortcutSection(ctx), false)
+  })
+
+  it('returns false when the navigation service has no open function', async () => {
+    const ctx = { get: (name) => (name === 'settingsNavigation' ? {} : undefined) }
+    assert.equal(await openShortcutSection(ctx), false)
+  })
+})
+
+describe('closeShortcutReference', () => {
+  /**
+   * Build a fake document exposing one shortcut-reference panel.
+   *
+   * @param options - Dispatch return value and whether the panel exists.
+   * @returns The document double plus recorded calls.
+   */
+  function fakeDocument(options = {}) {
+    const calls = { events: [], clicks: 0 }
+    const closeButton = {
+      click() {
+        calls.clicks += 1
+      }
+    }
+    const panel = {
+      querySelector: (selector) => (selector.includes('button') ? closeButton : null)
+    }
+    const doc = {
+      defaultView: {
+        KeyboardEvent: class FakeKeyboardEvent {
+          constructor(type, init) {
+            this.type = type
+            this.key = init.key
+            this.bubbles = init.bubbles
+            this.cancelable = init.cancelable
+          }
+        }
+      },
+      querySelector: (selector) =>
+        selector === '[data-shortcut-modal="shortcuts"]' && options.present !== false ? panel : null,
+      dispatchEvent: (event) => {
+        calls.events.push(event)
+        return options.consumed === false ? true : false
+      }
+    }
+    return { doc, calls }
+  }
+
+  it('dispatches an Escape keydown on document when the reference panel is open', () => {
+    const { doc, calls } = fakeDocument()
+    assert.equal(closeShortcutReference(doc), true)
+    assert.equal(calls.events.length, 1)
+    assert.equal(calls.events[0].key, 'Escape')
+    assert.equal(calls.events[0].bubbles, true)
+    assert.equal(calls.events[0].cancelable, true)
+    assert.equal(calls.clicks, 0, 'the close button is only a fallback')
+  })
+
+  it('clicks the panel close button when the Escape dispatch was not consumed', () => {
+    const { doc, calls } = fakeDocument({ consumed: false })
+    assert.equal(closeShortcutReference(doc), true)
+    assert.equal(calls.events.length, 1)
+    assert.equal(calls.clicks, 1)
+  })
+
+  it('returns false when no reference panel is open', () => {
+    const { doc, calls } = fakeDocument({ present: false })
+    assert.equal(closeShortcutReference(doc), false)
+    assert.equal(calls.events.length, 0)
+    assert.equal(calls.clicks, 0)
+  })
+
+  it('returns false without a document', () => {
+    assert.equal(closeShortcutReference(null), false)
   })
 })

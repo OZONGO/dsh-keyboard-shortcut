@@ -123,6 +123,12 @@ including the row itself, whose binding trivially overlaps its own. The page
 therefore drops its own id before rendering, exactly as the shipped shortcut
 editor does; without that filter every row accuses itself.
 
+DSH 0.4.0 also publishes fixed actions (`fixed.slash`, `fontSize.increase`, …)
+through `ctx.shortcuts.fixedCatalog` and includes their ids in
+`describeBinding().conflicts`. The page subscribes to that catalog, exposes its
+rows only as read-only reference entries, and uses their labels when naming a
+fixed-action conflict.
+
 **Absent interface.** `ctx.slots` is injected, so the page cannot be missing
 while the plugin is mounted.
 
@@ -184,24 +190,23 @@ alone. If the plugin's own switch is off, it restores both defaults instead.
 another plugin and the catalog only populates once the shortcut service has read
 its configuration, so neither may exist when this plugin mounts. The
 reconciliation polls until both are present, with a bounded attempt count, and
-logs once if it gives up.
+logs once if it gives up. DSH 0.4.0 registers `shortcuts.open` inside the
+`shell.overlay` injection, so it can arrive after this plugin; the plugin treats
+the missing built-in as not-ready, keeps polling, and subscribes to
+`ctx.shortcuts.catalog` so a late built-in is explicitly cleared instead of
+leaving two commands contesting the key.
 
-**Opening the page.** Two interfaces exist and neither suffices: the
-`settings.launcher` slot receives `openSettings()`, which opens the panel but
-leaves the section to the shell's memory, and `settings.onboarding` receives
-`openSection(id)` but only for a first-run step.
+**Modals.** `keyboard-shortcut.open` declares the same
+`modals: ['settings', 'shortcuts']` as the built-in command. In the shortcut
+reference modal it closes that dialog (via a synthetic Escape handled by DSH's
+modal layer, with the dialog's close button as fallback) instead of stacking
+Settings on top; in Settings it switches to this section; other modals block it.
 
-What *is* reachable is the shell's own store handle, which the shell passes as
-the `store` option of its `sidebar.settings` registration and which the ledger
-publishes through `ctx.slots.entries('sidebar.settings')`. The shell pins that
-handle's `create()` to the one live instance, so calling it yields the same store
-the panel renders, and its `openSection(id)` action is exactly the operation
-needed.
-
-That is an internal shape rather than a contract, so it is treated as a fast
-path: when the handle is missing or shaped differently, the module falls back to
-clicking the panel's own navigation row. A future DSH that publishes
-`openSection` on the launcher props should use that instead.
+**Opening the page.** DSH 0.4.0 provides the public `settingsNavigation` service:
+`ctx.get('settingsNavigation').open({ section: 'keyboard-shortcut' })`. The
+plugin uses it directly. The older `sidebar.settings` store handle and DOM
+navigation-row click were private shapes and are gone in this 0.4.x-only
+release.
 
 ### 4. Permission cycling — the process catalog plus a slash command
 
@@ -217,15 +222,16 @@ changes the list.
 
 | Fact | Source |
 |---|---|
-| Available modes | `ctx.get('remote.permissionPresets').catalog()` |
+| Available modes | `ctx.get('remote:permissionPresets').catalog()` |
 | Whether that list changed | `ctx.get('remote').$on('permission-presets/catalog-changed')` |
+| Whether the Host connection changed | `ctx.get('connection').generation.subscribe(…)` |
 | Current mode of one session | the session's `permissions` projection |
 | Applying a mode | `session.command('/permission <preset>')` |
 
-**Why a command rather than a setter.** There is no client-side setter: `set()`
-exists only on the Host service. The shipped picker applies a mode by running the
-Host's slash command, and this plugin does the same, which keeps validation and
-the durable `permission/preset` event in one place.
+**Why a command rather than a setter.** DSH 0.4.0 also exposes a `permissionPresets.set`
+Remote, but its shipped current-session picker still applies a mode by running
+the Host's `/permission` slash command, and this plugin does the same, which
+keeps validation and the durable `permission/preset` event in one place.
 
 **Subscription before first read.** The invalidation event is payload-free — it
 says "re-read", not what changed — so a notification landing during the initial
@@ -236,6 +242,13 @@ fetch would otherwise be lost and the reader would serve a stale list forever.
 rather than stalling. The target is validated against the catalog before
 submission, because the command result reports whether the command *matched*, not
 whether the preset was valid.
+
+**Risk gate and connection generations.** DSH 0.4.0 requires explicit risk
+confirmation for `danger-full-access` and `auto` in its permission pickers. A
+shortcut must not bypass that gate: when the next option is one of those
+presets, the plugin keeps the current mode and shows a notice directing the
+user to the picker or `/permission`. The reader also drops its cached options
+and reloads on a `connection.generation` change, matching the shipped directory.
 
 **Absent interface.** A deployment without the Remote namespace yields a reader
 that reports "unavailable" instead of throwing. This is load-bearing: an earlier
@@ -258,7 +271,7 @@ that exists and stepping is this plugin's job.
 and this plugin both need the same answer, and `ctx.get('modelDirectories')` is
 the per-session object the seat itself renders from. Reading and writing through it
 means the shortcut and the on-screen picker cannot disagree — a direct
-`ctx.get('remote.session').selectModel` call would bypass the seat's spinner and its
+`ctx.remote.session.selectModel` call would bypass the seat's spinner and its
 optimistic state.
 
 **Clamping, not wrapping.** Steps clamp at both ends. Wrapping would be actively
@@ -268,8 +281,9 @@ or absent current level is treated as sitting before the first one, so the first
 press both establishes a concrete level and moves in the pressed direction.
 
 **Absent interface.** `modelDirectories` is read through `ctx.get`, and the
-command reports "unavailable" when it is absent or when the session is an
-addressed subagent (whose selection belongs to its parent).
+command reports "unavailable" when it is absent. DSH 0.4.0 lets a `continuable`
+subagent select its own model and effort; `one-shot` and unknown addressed
+modes are still refused because their selection belongs to the parent.
 
 ### 6. Prompt navigation — the turn rail
 
@@ -510,7 +524,7 @@ breaks".
 | `test/status-page.test.mjs` | The reuse rule: an open browser tab is revealed, a foreign session's tab is not |
 | `test/todo-toggle.test.mjs` | Panel selection and the empty-list answer |
 | `test/settings-page.test.mjs` | The page's rendered markup, its refusal messages, and its stylesheet lifetime |
-| `test/integration.test.mjs` | The plugin against a transcribed 0.3.0 registry: defaults, saves, refusals, and a stale write |
+| `test/integration.test.mjs` | The plugin against a transcribed 0.4.0 registry: defaults, two-key chords, fixed conflicts, saves, refusals, and a stale write |
 
 `test/activation.test.mjs` exists because the most expensive defect found during
 development was an activation-time throw that removed every registration at once

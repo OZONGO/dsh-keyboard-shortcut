@@ -16,7 +16,7 @@
  * | Keyboard Shortcuts page | `settings.section` |
  * | Keyboard glyph on its navigation row | `settings.section.icon` |
  * | Transient action feedback | `shell.overlay` |
- * | Five application commands | `ctx.shortcuts.register` |
+ * | Six application commands | `ctx.shortcuts.register` |
  * | Previous/next input | `observeFixedInput` only — see `NAV_KEYS` |
  * | Composer Enter remap | capture-phase `keydown`, see `composer-keys.js` |
  *
@@ -68,7 +68,13 @@ import { navigateInput } from './prompt-nav.js'
 import { openStatusPage } from './status-page.js'
 import { toggleTodoList } from './todo-toggle.js'
 import { createSettingsPage } from './settings-page.js'
-import { openShortcutSection, reconcileShortcutKey, OPEN_COMMAND_ID, SECTION_ID } from './open-settings.js'
+import {
+  closeShortcutReference,
+  openShortcutSection,
+  reconcileShortcutKey,
+  OPEN_COMMAND_ID,
+  SECTION_ID
+} from './open-settings.js'
 import { readPlatform } from './platform.js'
 import { DEFAULT_BINDINGS, DEFAULTED_COMMANDS, normalizeBinding } from './bindings.js'
 
@@ -177,10 +183,13 @@ export function apply(ctx) {
   }
 
   // ── Device profile ────────────────────────────────────────────────────────
-  // The registry classifies the window itself; this is only the profile it
-  // presents a binding against, which decides how recorded modifiers are
-  // ordered and how keycaps read.
-  const platform = readPlatform()
+  // DSH 0.4.0's shortcut service publishes the profile and runtime it classified
+  // the window as; that is authoritative because it also decides which binding
+  // rules apply (Desktop Windows/macOS admit zero-modifier and two-key chords,
+  // Web and Linux do not). The local reader is only a fallback for a reduced
+  // composition or a test stub that omits the fields.
+  const platform = ctx.shortcuts.platform ?? readPlatform()
+  const runtime = ctx.shortcuts.runtime ?? 'web'
 
   // ── Preferences ───────────────────────────────────────────────────────────
   const prefs = createPrefs(safeStorage())
@@ -257,8 +266,13 @@ export function apply(ctx) {
       const session = sessionFace(ctx, currentSessionId())
       if (session === undefined) return
       void cyclePermissionMode(ctx, permissionCatalog, session).then(
-        (mode) => {
-          notices.show(t('toast.permission', { name: permissionLabel(permissionCatalog, mode.value) }))
+        (outcome) => {
+          const name = permissionLabel(permissionCatalog, outcome.option.value)
+          if (outcome.status === 'risky') {
+            notices.show(t('toast.permissionRisky', { name }))
+            return
+          }
+          notices.show(t('toast.permission', { name }))
         },
         (error) => {
           report(error, 'toast.permissionUnavailable')
@@ -279,9 +293,11 @@ export function apply(ctx) {
       const sessionId = currentSessionId()
       const sessions = ctx.get('sessions')
       if (sessionId === undefined || sessions?.binding?.(sessionId) === undefined) return 'toast.noSession'
-      // Addressed subagent sessions cannot change their own model; their
-      // selection belongs to the parent.
-      if (sessions.subagentAddress?.(sessionId) !== undefined) return 'toast.effortUnavailable'
+      // DSH 0.4.0 allows continuable subagents to select their own model and
+      // reasoning effort; one-shot and unknown addressed modes still belong to
+      // the parent and are refused here.
+      const address = sessions.subagentAddress?.(sessionId)
+      if (address !== undefined && address.mode !== 'continuable') return 'toast.effortUnavailable'
       if (ctx.get('modelDirectories') === undefined) return 'toast.effortUnavailable'
       return undefined
     },
@@ -338,7 +354,7 @@ export function apply(ctx) {
   actions.set(OPEN_COMMAND_ID, {
     available: () => undefined,
     run: () => {
-      void openShortcutSection(ctx, sectionLabel).catch((error) => {
+      void openShortcutSection(ctx).catch((error) => {
         warn('could not open the shortcut settings', error)
       })
     }
@@ -385,6 +401,36 @@ export function apply(ctx) {
   }
 
   /**
+   * Resolve the open-settings command for a live input context.
+   *
+   * Inside the shortcut-reference modal the command mirrors DSH's own
+   * `shortcuts.open`: it closes that panel instead of stacking Settings on top
+   * of it. In the Settings modal or outside a modal it opens this page. Other
+   * modal owners still block the command, matching the built-in command.
+   *
+   * @param context - The shortcut service's input context.
+   * @returns The resolution handed back to the shortcut registry.
+   */
+  const resolveOpen = (context) => {
+    const modal = context?.modal ?? null
+    if (modal === 'shortcuts') {
+      return {
+        status: 'handled',
+        run: () => {
+          closeShortcutReference()
+        }
+      }
+    }
+    if (modal !== null && modal !== 'settings') return { status: 'blocked', reason: 'modal' }
+    return {
+      status: 'handled',
+      run: () => {
+        runAction(OPEN_COMMAND_ID)
+      }
+    }
+  }
+
+  /**
    * Build a command definition around one action.
    *
    * @param id - Command id.
@@ -398,8 +444,9 @@ export function apply(ctx) {
     aliases,
     defaults: DEFAULT_BINDINGS[id] ?? {},
     regions: REGIONS,
-    modals: [],
-    resolve: () => {
+    modals: id === OPEN_COMMAND_ID ? ['settings', 'shortcuts'] : [],
+    resolve: (context) => {
+      if (id === OPEN_COMMAND_ID) return resolveOpen(context)
       const action = actions.get(id)
       if (action === undefined) return { status: 'blocked', reason: t('toast.noSession') }
       const blocked = action.available()
@@ -441,15 +488,21 @@ export function apply(ctx) {
    * escaping into the recorder.
    *
    * @param binding - A normalized binding.
-   * @returns `{issue, conflicts}`; `issue` is `undefined` when the registry would
-   * accept the combination.
+   * @returns `{binding, issue, conflicts}`; `binding` is the registry's
+   * canonical form (sorted codes, preserved `secondCode`, expanded and ordered
+   * modifiers), and `issue` is `null` when the registry would accept the
+   * combination.
    */
   const describe = (binding) => {
     try {
       const described = ctx.shortcuts.describeBinding(binding)
-      return { issue: described?.issue ?? null, conflicts: described?.conflicts ?? [] }
+      return {
+        binding: described?.binding ?? null,
+        issue: described?.issue ?? null,
+        conflicts: described?.conflicts ?? []
+      }
     } catch {
-      return { issue: 'unsupported-key', conflicts: [] }
+      return { binding: null, issue: 'unsupported-key', conflicts: [] }
     }
   }
 
@@ -503,6 +556,7 @@ export function apply(ctx) {
     ctx,
     prefs,
     platform,
+    runtime,
     t,
     warn,
     catalogById,
@@ -533,29 +587,45 @@ export function apply(ctx) {
 
   // ── Ctrl+/ ────────────────────────────────────────────────────────────────
   let wanted = prefs.getSnapshot().takeOverShortcutKey === true
-  ctx.effect(
-    () =>
-      prefs.subscribe(() => {
-        const next = prefs.getSnapshot().takeOverShortcutKey === true
-        if (next === wanted) return
-        wanted = next
-        void reconcileShortcutKey(ctx, next)
-      }),
-    'keyboard-shortcut: shortcut ownership'
-  )
+  let reconciling = false
+  let settled
+  let retryTimer
 
   /**
    * Retry the startup reconciliation until both commands are in the catalog.
    *
    * The built-in `shortcuts.open` is registered by another plugin, and the
    * catalog only populates once the shortcut service has read its
-   * configuration, so neither may exist at the moment this plugin mounts.
+   * configuration, so neither may exist at the moment this plugin mounts. The
+   * catalog subscription below also re-runs this as soon as the built-in
+   * appears, so a plugin that registers first still clears the late built-in
+   * row instead of leaving both commands contesting Ctrl+/.
    *
    * @param attempt - Attempts already spent.
    * @returns Nothing.
    */
+  const clearRetry = () => {
+    if (retryTimer !== undefined) {
+      clearTimeout(retryTimer)
+      retryTimer = undefined
+    }
+  }
+
   const reconcileWhenReady = (attempt) => {
-    void reconcileShortcutKey(ctx, wanted).then((outcome) => {
+    clearRetry()
+    if (reconciling) return
+    reconciling = true
+    const target = wanted
+    void reconcileShortcutKey(ctx, target).then((outcome) => {
+      reconciling = false
+      if (wanted !== target) {
+        // The preference changed while this write was in flight; reconcile
+        // again for the current state instead of recording a stale outcome.
+        settled = undefined
+        reconcileWhenReady(0)
+        return
+      }
+      settled = outcome
       if (outcome === 'done' || outcome === 'skipped') return
       if (attempt >= RECONCILE_ATTEMPTS) {
         if (outcome !== 'not-registered') {
@@ -563,11 +633,45 @@ export function apply(ctx) {
         }
         return
       }
-      setTimeout(() => {
+      retryTimer = setTimeout(() => {
+        retryTimer = undefined
         reconcileWhenReady(attempt + 1)
       }, RECONCILE_DELAY_MS)
     })
   }
+
+  ctx.effect(
+    () =>
+      prefs.subscribe(() => {
+        const next = prefs.getSnapshot().takeOverShortcutKey === true
+        if (next === wanted) return
+        wanted = next
+        settled = undefined
+        reconcileWhenReady(0)
+      }),
+    'keyboard-shortcut: shortcut ownership'
+  )
+
+  // The built-in shortcut reference may register after this plugin. Re-run the
+  // reconciliation when the catalog changes while the takeover is wanted and
+  // has not reached a settled state yet.
+  ctx.effect(() => {
+    const catalog = ctx.shortcuts?.catalog
+    if (typeof catalog?.subscribe !== 'function') return () => {}
+    return catalog.subscribe(() => {
+      if (!wanted || reconciling) return
+      if (settled === 'done' || settled === 'skipped') return
+      reconcileWhenReady(0)
+    })
+  }, 'keyboard-shortcut: shortcut catalog changes')
+
+  ctx.effect(
+    () => () => {
+      clearRetry()
+    },
+    'keyboard-shortcut: shortcut retry timer'
+  )
+
   if (wanted) reconcileWhenReady(0)
 }
 
@@ -582,12 +686,29 @@ export function apply(ctx) {
  * service is that seam, and it keeps the component free of registry calls.
  *
  * @param deps - The plugin's shared faces: `ctx`, the preference store, the
- * device profile, the locale reader, a warning reporter, and the two catalog
- * helpers (`catalogById`, `describe`).
+ * device profile, the runtime (`desktop` or `web`), the locale reader, a warning
+ * reporter, and the two catalog helpers (`catalogById`, `describe`).
  * @returns The service object consumed by `createSettingsPage`.
  */
 export function createService(deps) {
-  const { ctx, prefs, platform, t, warn, catalogById, describe } = deps
+  const { ctx, prefs, platform, runtime = 'web', t, warn, catalogById, describe } = deps
+
+  /** Stable empty snapshot for a deployment without `fixedCatalog`. */
+  const EMPTY_FIXED = Object.freeze([])
+
+  /**
+   * Read the registry's fixed-action catalog defensively.
+   *
+   * @returns The fixed rows, or a stable empty array when the service is absent.
+   */
+  const fixedCatalogSnapshot = () => {
+    try {
+      const rows = ctx.shortcuts?.fixedCatalog?.getSnapshot?.()
+      return Array.isArray(rows) ? rows : EMPTY_FIXED
+    } catch {
+      return EMPTY_FIXED
+    }
+  }
 
   /**
    * Apply one registry edit, retrying a stale revision.
@@ -642,6 +763,12 @@ export function createService(deps) {
     /** Command ids editable from the page. */
     ownedCommandIds: new Set(OWNED_COMMANDS),
 
+    /** Device profile the registry classified this window as. */
+    platform,
+
+    /** Application shell (`desktop` or `web`) the registry classified. */
+    runtime,
+
     /**
      * Fixed keys this plugin handles outside the shortcut registry.
      *
@@ -669,18 +796,58 @@ export function createService(deps) {
     /**
      * The rows owned by other plugins and by DSH itself.
      *
-     * @returns The catalog minus this plugin's own commands.
+     * DSH 0.4.0 publishes fixed actions separately in `ctx.shortcuts.fixedCatalog`
+     * (menu and input reservations such as `fixed.slash` or `fontSize.increase`).
+     * They have no editable catalog row, so they are appended here as read-only
+     * reference rows and are never offered as editable rows.
+     *
+     * @returns The catalog minus this plugin's own commands, plus the fixed
+     * reference rows, sorted by id.
      */
     foreignRows: () => {
       const rows = ctx.shortcuts?.catalog?.getSnapshot?.()
       const list = Array.isArray(rows) ? rows : []
-      return list
+      const foreign = list
         .filter((row) => !OWNED_COMMANDS.includes(row.id))
-        .sort((left, right) => left.id.localeCompare(right.id))
+      const fixed = fixedCatalogSnapshot()
+        .filter((row) => row?.id !== undefined && !OWNED_COMMANDS.includes(row.id))
+        .map((row) => ({
+          id: row.id,
+          label: row.label,
+          keys: Array.isArray(row.keys) ? row.keys : [],
+          aliases: [],
+          binding: null,
+          modified: false,
+          issue: null,
+          conflicts: []
+        }))
+      return [...foreign, ...fixed].sort((left, right) => left.id.localeCompare(right.id))
     },
 
     getCatalog: () => ctx.shortcuts.catalog.getSnapshot(),
     subscribeCatalog: (listener) => ctx.shortcuts.catalog.subscribe(listener),
+
+    /**
+     * Read the registry's read-only fixed-action catalog.
+     *
+     * @returns The fixed rows, or a stable empty array when the service is absent.
+     */
+    getFixedCatalog: () => fixedCatalogSnapshot(),
+
+    /**
+     * Subscribe to the registry's fixed-action catalog.
+     *
+     * @param listener - Called when the fixed catalog changes.
+     * @returns A disposer; a no-op when the service is absent.
+     */
+    subscribeFixedCatalog: (listener) => {
+      try {
+        const off = ctx.shortcuts?.fixedCatalog?.subscribe?.(listener)
+        return typeof off === 'function' ? off : () => {}
+      } catch {
+        return () => {}
+      }
+    },
 
     getPrefs: () => prefs.getSnapshot(),
     subscribePrefs: (listener) => prefs.subscribe(listener),
@@ -730,18 +897,20 @@ export function createService(deps) {
       }
 
       const candidate = normalizeBinding(binding, platform)
-      if (candidate === null) return { status: 'refused', issue: 'modifier-required' }
-      // The recorder refuses a bare key before it gets here; the service refuses
-      // it too, so a caller that bypasses the page cannot store a combination
-      // that would fire while the user is typing.
-      if (candidate.modifiers.length === 0) return { status: 'refused', issue: 'modifier-required' }
+      if (candidate === null) return { status: 'refused', issue: 'unsupported-key' }
 
       const described = describe(candidate)
-      const conflicts = described.conflicts.filter((value) => value !== id)
+      const conflicts = (described.conflicts ?? []).filter((value) => value !== id)
       if (conflicts.length > 0) return { status: 'refused', issue: 'conflict', conflicts }
-      if (described.issue !== null) return { status: 'refused', issue: described.issue }
+      if (described.issue !== null && described.issue !== undefined) {
+        return { status: 'refused', issue: described.issue }
+      }
 
-      const result = await writeEdit({ type: 'set', id, binding: candidate })
+      // Save the registry's canonical binding: codes sorted, secondCode
+      // preserved, modifiers expanded and ordered. Whether a modifier is
+      // required is the registry's rule per platform, so a bare key on Desktop
+      // Windows/macOS is accepted here and Web/Linux refuse it through `issue`.
+      const result = await writeEdit({ type: 'set', id, binding: described.binding ?? candidate })
       if (result.status !== 'saved') {
         return { status: result.status, issue: result.issue ?? undefined, conflicts: result.conflicts }
       }

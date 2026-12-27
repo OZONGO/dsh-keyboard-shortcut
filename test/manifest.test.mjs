@@ -66,16 +66,27 @@ describe('package manifest', () => {
 
   it('declares the DSH releases it supports through engines.dsh', () => {
     // DSH evaluates `engines.dsh` and nothing else: a `dsh.compatibility` map is
-    // not read by any 0.3.0 code path, and an absent `engines.dsh` means the
+    // not read by any 0.4.0 code path, and an absent `engines.dsh` means the
     // package asserts no requirement at all — any Host would mount it.
     //
-    // The range must accept the running 0.3.0-rc.1 (prereleases participate) and
-    // reject 0.4.0. A caret on 0.3 is the only common form that does both:
-    // `>=0.3.0-rc.1 <0.4.0` also accepts 0.4.0-rc.1, because a prerelease sorts
-    // below its release.
+    // This release supports the DSH 0.4.x line only and no longer carries a
+    // 0.3.x compatibility fallback. The range must accept the running
+    // 0.4.0-rc.1 (prereleases participate) and reject 0.3.x and 0.5.x. A caret
+    // on 0.4 does both: `>=0.4.0-rc.1 <0.5.0` is the same range, because a
+    // prerelease sorts below its release.
     assert.equal(typeof pkg.engines?.dsh, 'string')
-    assert.equal(pkg.engines.dsh, '^0.3.0-rc.1')
+    assert.equal(pkg.engines.dsh, '^0.4.0-rc.1')
+    assert.equal(pkg.engines?.node, '^24.22.3 || >=26.13.1')
     assert.equal(Object.hasOwn(pkg.dsh, 'compatibility'), false, 'dsh.compatibility is not read by DSH')
+  })
+
+  it('carries the 0.4.0 plugin version in the manifest and lockfile root', () => {
+    assert.equal(pkg.version, '0.4.0')
+    const lock = readJson(join(root, 'package-lock.json'))
+    assert.equal(lock.version, '0.4.0')
+    assert.equal(lock.packages?.['']?.version, '0.4.0')
+    assert.equal(lock.packages?.['']?.engines?.dsh, '^0.4.0-rc.1')
+    assert.equal(lock.packages?.['']?.engines?.node, '^24.22.3 || >=26.13.1')
   })
 
   it('declares no @deepseek-ai/dsh peer, which would silently become the rule', () => {
@@ -92,7 +103,7 @@ describe('package manifest', () => {
   })
 
   it('targets the React version the client module table provides', () => {
-    // DSH 0.3.0 runs React 19.3.1 in the browser module table and no longer
+    // DSH 0.4.0 runs React 19.3.1 in the browser module table and no longer
     // supports React 18; the bundle marks react external, so this declaration is
     // the only place the expectation is written down.
     assert.equal(pkg.peerDependencies.react, '^19.3.1')

@@ -7,7 +7,7 @@ How to build, test, install for local development, and release
 
 | Tool | Version | Notes |
 |---|---|---|
-| Node.js | `>=24.22.3` | `npm test` runs the suite with `node --test`; this is also the oldest Node DSH itself supports |
+| Node.js | `^24.22.3 \|\| >=26.13.1` | `npm test` runs the suite with `node --test`; this matches the Node engines DSH 0.4.0 requires |
 | npm | any recent | only for installing dev dependencies |
 
 Nothing else is needed. The build uses esbuild; the tests use Node's built-in
@@ -32,7 +32,7 @@ src/client/
   prefs.js               the two preferences, in browser storage
   icons.js               the keyboard glyph, registered in `settings.section.icon`
   styles.js              the plugin's own stylesheet elements, and their lifetime
-  slots.js               defensive readers over the slot ledger
+  slots.js               the shared slot-label resolver
   settings-page.js       the settings page component
   notices.js             the transient feedback surface
   open-settings.js       opens the page, and owns the Ctrl+/ takeover
@@ -98,27 +98,27 @@ node --test test/prefs.test.mjs   # one file
 |---|---|
 | `prefs.test.mjs` | The preference store under absent, throwing, and unreadable storage |
 | `composer-keys.test.mjs` | The gesture table and the property rewrite, including a non-extensible event |
-| `bindings.test.mjs` | The declared defaults, the device profile, and binding normalization |
+| `bindings.test.mjs` | The declared defaults, the device profile, and binding normalization including `secondCode` |
 | `locales.test.mjs` | Key-set and placeholder parity between languages |
 | `manifest.test.mjs` | Every packaging fact the kernel validates, plus the `engines.dsh` range |
 | `activation.test.mjs` | That `apply` survives a context carrying only its declared services, and that the slots and commands are registered |
 | `effort-step.test.mjs` | Stepping the reasoning level, clamping at both ends, and the refused cases |
-| `permission-cycle.test.mjs` | Reading, advancing, and wrapping the permission catalog |
-| `open-settings.test.mjs` | The `Ctrl+/` reconciliation matrix |
-| `settings-page.test.mjs` | The page's rendered markup through `react-dom/server`, its refusal messages, and its stylesheet lifetime |
+| `permission-cycle.test.mjs` | Reading, advancing, the 0.4.0 risk gate, and connection-generation refresh |
+| `open-settings.test.mjs` | The `Ctrl+/` reconciliation matrix, `settingsNavigation`, and reference-modal closing |
+| `settings-page.test.mjs` | The page's rendered markup through `react-dom/server`, its refusal messages, fixed-action labels, the shortcut recorder, and its stylesheet lifetime |
 | `key-codes.test.mjs` | The registry's accepted-code whitelist |
 | `status-page.test.mjs` | The status-page reuse rule and the session scoping of the lookup |
 | `todo-toggle.test.mjs` | Panel selection, the composer-region preference, and the empty-list answer |
-| `integration.test.mjs` | The plugin against a transcribed 0.3.0 registry, driven through the built bundle |
+| `integration.test.mjs` | The plugin against a transcribed 0.4.0 registry, driven through the built bundle |
 
 `integration.test.mjs` is the one to extend when a behaviour depends on how DSH
 *classifies* the window or *stores* a binding rather than on anything this plugin
 owns. Its stand-in reproduces `detectEnvironment`, `resolveShortcutDefault`,
-`bindingIssue`, and `ShortcutPersistence.edit` from
-`@deepseek-ai/dsh-client-shortcuts`, including the 0.3.0 rule that registration
-validates the effective default of all six profiles; if a DSH upgrade changes one
-of those, the stand-in is where the change is recorded, and a failure there is a
-real compatibility break rather than a stale mock.
+`bindingIssue`, `ShortcutPersistence.edit`, `secondCode`, `fixedCatalog`, and
+the explicit-override displacement rules from `@deepseek-ai/dsh-client-shortcuts`;
+if a DSH upgrade changes one of those, the stand-in is where the change is
+recorded, and a failure there is a real compatibility break rather than a stale
+mock.
 
 Four of these exist because of specific defects rather than for coverage:
 

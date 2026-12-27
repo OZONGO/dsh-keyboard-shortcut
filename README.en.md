@@ -5,7 +5,7 @@
 [中文](README.md) | English
 
 [![npm version](https://img.shields.io/npm/v/dsh-keyboard-shortcut.svg)](https://www.npmjs.com/package/dsh-keyboard-shortcut)
-[![DSH](https://img.shields.io/badge/DSH-%5E0.3.0--rc.1-4d6bfe.svg)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-%5E0.4.0--rc.1-4d6bfe.svg)](https://github.com/deepseek-ai/deepseek-harness)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 This plugin adds a **Settings → Keyboard shortcuts** page to DSH, six rebindable
@@ -35,8 +35,8 @@ reimplementing them.
 
 | Component | Requirement |
 | --- | --- |
-| DeepSeek Harness | `^0.3.0-rc.1` — the 0.3 line. DSH 0.2.x is not supported. |
-| Node.js | `>=24.22.3` for development and CLI use; this is DSH's own minimum. |
+| DeepSeek Harness | `^0.4.0-rc.1` — the 0.4 line. DSH 0.3.x and earlier are not supported. |
+| Node.js | `^24.22.3 \|\| >=26.13.1` for development and CLI use; this matches DSH 0.4.0's own requirement. |
 | React | `^19.3.1` peer, supplied by DSH. The plugin bundles no runtime dependencies of its own. |
 
 Both **DSH Desktop** and **DSH Web** are supported. On Web, the five desktop
@@ -137,6 +137,7 @@ overrides: it clears DSH's `shortcuts.open` binding and gives
   the plugin leaves your choice alone.
 - Turning the switch off restores both defaults. Restoring the default on either
   row in DSH's shortcut reference undoes that row's half of the takeover.
+- Pressing <kbd>Ctrl</kbd>+<kbd>/</kbd> again while the shortcut reference dialog is open closes that dialog instead of opening Settings on top of it.
 
 ## Behaviour details
 
@@ -148,9 +149,12 @@ overrides: it clears DSH's `shortcuts.open` binding and gives
   `custom`, or on a preset the Host has removed, moves to the first advertised
   mode.
 - Requires an open session and a deployment that publishes permission presets.
-- Applies the next mode immediately through DSH's `/permission` command. Unlike
-  the built-in picker, it does **not** show a confirmation step for the most
-  permissive modes.
+- If the next mode is `danger-full-access` or `auto`, the shortcut does not
+  switch silently: it stays on the current mode and tells you to confirm the
+  risk through the permission picker or `/permission`. Other modes still apply
+  immediately through DSH's `/permission` command.
+- Follows DSH's connection generation and re-reads the permission catalog after
+  a reconnect or Host change.
 
 ### Reasoning effort
 
@@ -160,9 +164,9 @@ overrides: it clears DSH's `shortcuts.open` binding and gives
   wraps; wrapping past the highest level could silently switch reasoning off.
 - Uses the same per-session model directory as the composer's model picker, so
   the shortcut and the on-screen selector stay in sync.
-- Requires an open, non-subagent session with a model that advertises reasoning
-  levels. Addressed subagent sessions are refused because their selection belongs
-  to the parent.
+- Requires an open session with a model that advertises reasoning levels.
+  Continuable subagents are allowed; `one-shot` and unknown addressed modes are
+  refused because their selection belongs to the parent.
 
 ### Status page
 
@@ -221,9 +225,12 @@ The page reports the reason in the row that changed, including:
 - a combination not available in the current browser environment;
 - a stale revision, unreadable shortcut file, or write failure.
 
-The plugin only edits its own commands. Other plugins' commands remain visible
-in **Application shortcuts** as a read-only reference and stay owned by their
-own settings.
+The plugin only edits its own commands. Other plugins' commands and DSH's fixed
+actions remain visible in **Application shortcuts** as a read-only reference and
+stay owned by their own settings.
+
+On Windows/macOS Desktop the recorder accepts one or two overlapping non-modifier
+keys and allows zero modifiers; Web/Linux still require at least one modifier.
 
 ## Preferences and stored data
 
@@ -281,7 +288,7 @@ not erase either the switches or DSH's stored overrides.
 
 ## Development
 
-Requires Node.js `>=24.22.3`.
+Requires Node.js `^24.22.3 || >=26.13.1`.
 
 ```sh
 npm install
