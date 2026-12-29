@@ -102,7 +102,7 @@ dsh plugin --profile <profile> update dsh-keyboard-shortcut
 - 从 Host 实时读取权限目录，因此其他插件新增、重命名或移除的模式无需重启即可跟随。
 - 到末尾后会回绕到第一项。当前值不在目录中（例如 `custom`，或 Host 已移除的预设）时，会前进到第一个可用模式。
 - 需要打开的会话，以及提供权限预设的部署。
-- 下一个模式若是 `danger-full-access` 或 `auto`，快捷键不会静默切换：保持当前模式并提示通过权限选择器或 `/permission` 确认风险后启用。其他模式仍通过 DSH 的 `/permission` 命令立即应用。
+- 所有 Host 公布的权限模式（包括 `danger-full-access` 与 `auto`）都通过 DSH 的 `/permission` 命令立即切换。DSH 0.4.0 选择器里的风险确认只存在于选择器界面，不拦截完整的 `/permission <preset>` 命令。
 - 跟随 DSH 的连接代际：重连或更换 Host 后重新读取权限目录。
 
 ### 思考强度

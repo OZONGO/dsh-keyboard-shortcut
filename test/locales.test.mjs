@@ -39,17 +39,17 @@ describe('locales', () => {
     }
   })
 
-  it('carries the 0.4.0 recorder and permission risk-gate copy', () => {
-    for (const key of ['row.tooManyKeys', 'toast.permissionRisky']) {
+  it('carries the 0.4.0 recorder copy and the permission notice placeholder', () => {
+    for (const key of ['row.tooManyKeys', 'toast.permission']) {
       assert.equal(typeof en[key], 'string', `${key} must exist in English`)
       assert.equal(typeof zh[key], 'string', `${key} must exist in Chinese`)
     }
     assert.deepEqual(
-      [...en['toast.permissionRisky'].matchAll(/\{(\w+)\}/gu)].map((match) => match[1]),
+      [...en['toast.permission'].matchAll(/\{(\w+)\}/gu)].map((match) => match[1]),
       ['name']
     )
     assert.deepEqual(
-      [...zh['toast.permissionRisky'].matchAll(/\{(\w+)\}/gu)].map((match) => match[1]),
+      [...zh['toast.permission'].matchAll(/\{(\w+)\}/gu)].map((match) => match[1]),
       ['name']
     )
   })

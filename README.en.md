@@ -149,10 +149,10 @@ overrides: it clears DSH's `shortcuts.open` binding and gives
   `custom`, or on a preset the Host has removed, moves to the first advertised
   mode.
 - Requires an open session and a deployment that publishes permission presets.
-- If the next mode is `danger-full-access` or `auto`, the shortcut does not
-  switch silently: it stays on the current mode and tells you to confirm the
-  risk through the permission picker or `/permission`. Other modes still apply
-  immediately through DSH's `/permission` command.
+- Every mode the Host advertises — including `danger-full-access` and `auto` —
+  switches immediately through DSH's `/permission` command. The risk
+  confirmation in DSH 0.4.0's permission picker is a picker-only gate and does
+  not block the complete `/permission <preset>` command.
 - Follows DSH's connection generation and re-reads the permission catalog after
   a reconnect or Host change.
 

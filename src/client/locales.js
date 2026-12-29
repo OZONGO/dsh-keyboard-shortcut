@@ -92,8 +92,6 @@ export const en = {
 
   // Runtime feedback.
   'toast.permission': 'Permission mode: {name}',
-  'toast.permissionRisky':
-    'Not switched to {name}: confirm the risk in the permission picker or with /permission.',
   'toast.permissionUnavailable': 'Permission modes are unavailable in this session.',
   'toast.noSession': 'No session is open.',
   'toast.effortUp': 'Reasoning effort: {name}',
@@ -175,7 +173,6 @@ export const zh = {
   'command.toggleTodos': '展开或收起任务清单',
 
   'toast.permission': '权限模式：{name}',
-  'toast.permissionRisky': '未切换到「{name}」：请在权限选择器中确认风险，或使用 /permission 命令启用。',
   'toast.permissionUnavailable': '当前会话无法使用权限模式。',
   'toast.noSession': '当前没有打开的会话。',
   'toast.effortUp': '思考强度：{name}',

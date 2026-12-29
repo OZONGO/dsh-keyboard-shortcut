@@ -28,15 +28,13 @@
  * the shipped picker applies a mode by running the Host's slash command, which
  * is what this module does too.
  *
- * ## The risk gate
+ * ## Risk presets
  *
- * DSH 0.4.0's permission picker requires explicit risk confirmation before
- * switching to `danger-full-access` or `auto`. A global keyboard shortcut must
- * not silently bypass that confirmation, so a cycle whose next option is one of
- * those presets stops on the current mode and reports the target instead of
- * running `/permission <preset>`. The presets remain in the catalog — they are
- * still reachable through `/permission` or the picker — and moving *away* from a
- * protected or unknown current value to a safe preset is allowed.
+ * DSH 0.4.0's permission pickers ask for explicit risk confirmation before
+ * switching to `danger-full-access` or `auto`, but the Host's complete
+ * `/permission <preset>` command executes directly without that UI gate. The
+ * cycle therefore applies every advertised preset through `/permission` rather
+ * than duplicating the picker's confirmation.
  *
  * ## Connection generations
  *
@@ -71,12 +69,6 @@ const PERMISSION_PROJECTION = 'permissions'
 const CUSTOM = 'custom'
 
 /**
- * Presets whose selection requires the user's explicit risk confirmation in
- * DSH's permission picker. The cycle never switches to one of these silently.
- */
-const RISKY_PERMISSIONS = new Set(['danger-full-access', 'auto'])
-
-/**
  * A permission catalog entry.
  *
  * @typedef {object} PermissionOption
@@ -95,16 +87,6 @@ const RISKY_PERMISSIONS = new Set(['danger-full-access', 'auto'])
 export function readPermissionMode(session) {
   if (session === undefined) return undefined
   return session.projections.faceOf(PERMISSION_PROJECTION).getSnapshot()?.currentValue
-}
-
-/**
- * Whether a preset requires the picker's explicit risk confirmation.
- *
- * @param value - A permission preset key.
- * @returns `true` for `danger-full-access` and `auto`.
- */
-export function isRiskyPermission(value) {
-  return RISKY_PERMISSIONS.has(value)
 }
 
 /**
@@ -212,16 +194,14 @@ export function createPermissionCatalog(ctx) {
  *
  * The cycle wraps. A session sitting on an unlisted value — `custom`, or a
  * preset that the Host has since removed — advances to the first option rather
- * than stalling. If that next option requires risk confirmation
- * (`danger-full-access` or `auto`), the current mode is left untouched, no
- * command is run, and the result reports `{ status: 'risky', option }` so the
- * caller can tell the user to confirm through the picker or `/permission`.
+ * than stalling. Every advertised preset, including `danger-full-access` and
+ * `auto`, is applied through the Host's `/permission` command; the picker's
+ * risk confirmation is a UI-only gate and a complete command executes directly.
  *
  * @param ctx - The client plugin context.
  * @param catalog - A reader from {@link createPermissionCatalog}.
  * @param session - The `ClientSession` to switch.
- * @returns `{ status: 'applied', option }` after a successful switch, or
- * `{ status: 'risky', option }` when the next option is protected.
+ * @returns `{ status: 'applied', option }` after a successful switch.
  * @throws When no mode list is available, the list is empty, or the Host
  * rejects the switch.
  */
@@ -236,8 +216,6 @@ export async function cyclePermissionMode(ctx, catalog, session) {
   const at = options.findIndex((option) => option.value === current)
   const next = options[(at + 1) % options.length]
   if (next === undefined) throw new Error('the permission catalog advertised no usable option')
-
-  if (isRiskyPermission(next.value)) return { status: 'risky', option: next }
 
   // The Host command is the only client-side write path. Note that `command()`
   // reports whether the command *matched*, not whether the preset was valid, so

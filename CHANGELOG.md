@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-29
+
+### Changed
+
+- **The permission shortcut no longer stops at risky presets.** Cycling now
+  switches to `danger-full-access` and `auto` through DSH's `/permission`
+  command like any other advertised mode, restoring the 0.3.x behavior. The
+  permission picker's risk confirmation remains DSH's UI-only gate; the
+  `toast.permissionRisky` notice and `isRiskyPermission` helper are gone.
+
 ## [0.4.0] - 2026-12-27
 
 DSH 0.4.0-rc.1 compatibility. This is a breaking release for anyone on DSH
@@ -287,7 +297,8 @@ Initial release.
 - Every integration degrades to "the feature is unavailable" rather than breaking
   the interface.
 
-[Unreleased]: https://github.com/OZONGO/dsh-keyboard-shortcut/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/OZONGO/dsh-keyboard-shortcut/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/OZONGO/dsh-keyboard-shortcut/releases/tag/v0.4.1
 [0.4.0]: https://github.com/OZONGO/dsh-keyboard-shortcut/releases/tag/v0.4.0
 [0.3.1]: https://github.com/OZONGO/dsh-keyboard-shortcut/releases/tag/v0.3.1
 [0.3.0]: https://github.com/OZONGO/dsh-keyboard-shortcut/releases/tag/v0.3.0

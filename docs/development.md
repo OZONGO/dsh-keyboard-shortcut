@@ -103,7 +103,7 @@ node --test test/prefs.test.mjs   # one file
 | `manifest.test.mjs` | Every packaging fact the kernel validates, plus the `engines.dsh` range |
 | `activation.test.mjs` | That `apply` survives a context carrying only its declared services, and that the slots and commands are registered |
 | `effort-step.test.mjs` | Stepping the reasoning level, clamping at both ends, and the refused cases |
-| `permission-cycle.test.mjs` | Reading, advancing, the 0.4.0 risk gate, and connection-generation refresh |
+| `permission-cycle.test.mjs` | Reading, advancing every advertised preset, and connection-generation refresh |
 | `open-settings.test.mjs` | The `Ctrl+/` reconciliation matrix, `settingsNavigation`, and reference-modal closing |
 | `settings-page.test.mjs` | The page's rendered markup through `react-dom/server`, its refusal messages, fixed-action labels, the shortcut recorder, and its stylesheet lifetime |
 | `key-codes.test.mjs` | The registry's accepted-code whitelist |

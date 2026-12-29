@@ -3,9 +3,10 @@
  *
  * The properties worth pinning are that the cycle follows whatever the Host
  * advertises rather than a hardcoded triple, that a session sitting on an
- * unlisted value still advances instead of stalling, that protected presets
- * (`danger-full-access`, `auto`) are never switched to silently, and that a new
- * Host connection generation drops the cached catalog.
+ * unlisted value still advances instead of stalling, that risky presets
+ * (`danger-full-access`, `auto`) switch immediately through the Host command
+ * like any other option, and that a new Host connection generation drops the
+ * cached catalog.
  */
 
 import assert from 'node:assert/strict'
@@ -14,7 +15,6 @@ import { describe, it } from 'node:test'
 import {
   cyclePermissionMode,
   createPermissionCatalog,
-  isRiskyPermission,
   readPermissionMode
 } from '../src/client/permission-cycle.js'
 
@@ -131,18 +131,8 @@ describe('readPermissionMode', () => {
   })
 })
 
-describe('isRiskyPermission', () => {
-  it('marks exactly the presets the picker risk-gates', () => {
-    assert.equal(isRiskyPermission('danger-full-access'), true)
-    assert.equal(isRiskyPermission('auto'), true)
-    assert.equal(isRiskyPermission('workspace-write'), false)
-    assert.equal(isRiskyPermission('read-only'), false)
-    assert.equal(isRiskyPermission('custom'), false)
-  })
-})
-
 describe('cyclePermissionMode', () => {
-  it('advances to the next safe advertised mode', async () => {
+  it('advances to the next advertised mode', async () => {
     const remote = remoteStub()
     const catalog = createPermissionCatalog(ctxWith(remote))
     await catalog.load()
@@ -153,30 +143,29 @@ describe('cyclePermissionMode', () => {
     assert.deepEqual(commands, ['/permission workspace-write'])
   })
 
-  it('does not switch to danger-full-access and runs no command', async () => {
+  it('switches to danger-full-access through the Host command', async () => {
     const remote = remoteStub()
     const catalog = createPermissionCatalog(ctxWith(remote))
     await catalog.load()
     const { session, commands } = sessionWith('workspace-write')
     const outcome = await cyclePermissionMode(ctxWith(remote), catalog, session)
-    assert.equal(outcome.status, 'risky')
+    assert.equal(outcome.status, 'applied')
     assert.equal(outcome.option.value, 'danger-full-access')
-    assert.deepEqual(commands, [], 'a protected preset must not be applied by the shortcut')
-    assert.equal(readPermissionMode(session), 'workspace-write', 'the current mode must stay unchanged')
+    assert.deepEqual(commands, ['/permission danger-full-access'])
   })
 
-  it('does not switch to auto and runs no command', async () => {
+  it('switches to auto through the Host command', async () => {
     const remote = remoteStub({ options: ['read-only', 'auto'] })
     const catalog = createPermissionCatalog(ctxWith(remote))
     await catalog.load()
     const { session, commands } = sessionWith('read-only')
     const outcome = await cyclePermissionMode(ctxWith(remote), catalog, session)
-    assert.equal(outcome.status, 'risky')
+    assert.equal(outcome.status, 'applied')
     assert.equal(outcome.option.value, 'auto')
-    assert.deepEqual(commands, [])
+    assert.deepEqual(commands, ['/permission auto'])
   })
 
-  it('keeps protected presets in the advertised catalog', async () => {
+  it('keeps risky presets in the advertised catalog', async () => {
     const remote = remoteStub({ options: ['read-only', 'danger-full-access', 'auto'] })
     const catalog = createPermissionCatalog(ctxWith(remote))
     await catalog.load()
@@ -186,7 +175,7 @@ describe('cyclePermissionMode', () => {
     )
   })
 
-  it('allows leaving a protected mode for a safe one', async () => {
+  it('leaves danger-full-access for the next advertised mode', async () => {
     const remote = remoteStub()
     const ctx = ctxWith(remote)
     const catalog = createPermissionCatalog(ctx)
@@ -207,9 +196,9 @@ describe('cyclePermissionMode', () => {
     await catalog.load()
     const { session, commands } = sessionWith('trusted')
     const outcome = await cyclePermissionMode(ctx, catalog, session)
-    assert.equal(outcome.status, 'risky')
+    assert.equal(outcome.status, 'applied')
     assert.equal(outcome.option.value, 'auto')
-    assert.deepEqual(commands, [])
+    assert.deepEqual(commands, ['/permission auto'])
 
     const safe = remoteStub({ options: ['locked-down', 'trusted'] })
     const safeCtx = ctxWith(safe)
@@ -222,7 +211,7 @@ describe('cyclePermissionMode', () => {
     assert.deepEqual(safeSession.commands, ['/permission locked-down'])
   })
 
-  it('advances from an unlisted current value to a safe first option', async () => {
+  it('advances from an unlisted current value to the first option', async () => {
     const remote = remoteStub()
     const ctx = ctxWith(remote)
     const catalog = createPermissionCatalog(ctx)
@@ -234,16 +223,16 @@ describe('cyclePermissionMode', () => {
     assert.deepEqual(commands, ['/permission read-only'])
   })
 
-  it('blocks an unknown current value when the first option is protected', async () => {
+  it('advances from an unknown current value to a risky first option', async () => {
     const remote = remoteStub({ options: ['danger-full-access', 'read-only'] })
     const ctx = ctxWith(remote)
     const catalog = createPermissionCatalog(ctx)
     await catalog.load()
     const { session, commands } = sessionWith('custom')
     const outcome = await cyclePermissionMode(ctx, catalog, session)
-    assert.equal(outcome.status, 'risky')
+    assert.equal(outcome.status, 'applied')
     assert.equal(outcome.option.value, 'danger-full-access')
-    assert.deepEqual(commands, [])
+    assert.deepEqual(commands, ['/permission danger-full-access'])
   })
 
   it('refuses an empty catalog rather than looping', async () => {

@@ -80,11 +80,11 @@ describe('package manifest', () => {
     assert.equal(Object.hasOwn(pkg.dsh, 'compatibility'), false, 'dsh.compatibility is not read by DSH')
   })
 
-  it('carries the 0.4.0 plugin version in the manifest and lockfile root', () => {
-    assert.equal(pkg.version, '0.4.0')
+  it('carries the 0.4.1 plugin version in the manifest and lockfile root', () => {
+    assert.equal(pkg.version, '0.4.1')
     const lock = readJson(join(root, 'package-lock.json'))
-    assert.equal(lock.version, '0.4.0')
-    assert.equal(lock.packages?.['']?.version, '0.4.0')
+    assert.equal(lock.version, '0.4.1')
+    assert.equal(lock.packages?.['']?.version, '0.4.1')
     assert.equal(lock.packages?.['']?.engines?.dsh, '^0.4.0-rc.1')
     assert.equal(lock.packages?.['']?.engines?.node, '^24.22.3 || >=26.13.1')
   })

@@ -243,12 +243,13 @@ rather than stalling. The target is validated against the catalog before
 submission, because the command result reports whether the command *matched*, not
 whether the preset was valid.
 
-**Risk gate and connection generations.** DSH 0.4.0 requires explicit risk
-confirmation for `danger-full-access` and `auto` in its permission pickers. A
-shortcut must not bypass that gate: when the next option is one of those
-presets, the plugin keeps the current mode and shows a notice directing the
-user to the picker or `/permission`. The reader also drops its cached options
-and reloads on a `connection.generation` change, matching the shipped directory.
+**Risk presets and connection generations.** DSH 0.4.0 asks for explicit risk
+confirmation for `danger-full-access` and `auto` in its permission pickers, but
+the Host's `/permission <preset>` command executes directly and the shipped
+picker itself writes through that command. The shortcut therefore applies every
+advertised preset, including those two, without duplicating the picker's
+UI-only confirmation. The reader also drops its cached options and reloads on a
+`connection.generation` change, matching the shipped directory.
 
 **Absent interface.** A deployment without the Remote namespace yields a reader
 that reports "unavailable" instead of throwing. This is load-bearing: an earlier

@@ -96,10 +96,9 @@ the end.
 - Unavailable when the Host serves no permission catalog.
 - The mode list is read live, so a plugin that adds or removes a mode is followed
   without a restart.
-- If the next option is `danger-full-access` or `auto`, the shortcut does not
-  switch: it stays on the current mode and shows a notice pointing to the
-  permission picker or `/permission`, where DSH 0.4.0 requires explicit risk
-  confirmation. Other modes still apply immediately through `/permission`.
+- Every advertised option — including `danger-full-access` and `auto` — applies
+  immediately through `/permission`. DSH 0.4.0's picker risk confirmation is a
+  picker-only gate and does not block the complete command.
 - Re-reads the catalog when DSH's connection generation changes.
 
 ### `keyboard-shortcut.effort-up` / `.effort-down` — step the reasoning effort

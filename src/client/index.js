@@ -268,10 +268,6 @@ export function apply(ctx) {
       void cyclePermissionMode(ctx, permissionCatalog, session).then(
         (outcome) => {
           const name = permissionLabel(permissionCatalog, outcome.option.value)
-          if (outcome.status === 'risky') {
-            notices.show(t('toast.permissionRisky', { name }))
-            return
-          }
           notices.show(t('toast.permission', { name }))
         },
         (error) => {

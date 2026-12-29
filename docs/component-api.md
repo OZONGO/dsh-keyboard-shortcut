@@ -419,7 +419,7 @@ owned row 的形状：
 
 | id | `available()` 返回的阻塞 key | `run()` |
 | --- | --- | --- |
-| `keyboard-shortcut.cycle-permission` | 无 session → `toast.noSession` | `cyclePermissionMode(ctx, permissionCatalog, session)` 返回 `{ status: 'applied', option }` → notice `toast.permission { name }`；`{ status: 'risky', option }` → `toast.permissionRisky { name }` 且不调用 `/permission`；失败 → `report(error, 'toast.permissionUnavailable')` |
+| `keyboard-shortcut.cycle-permission` | 无 session → `toast.noSession` | `cyclePermissionMode(ctx, permissionCatalog, session)` 返回 `{ status: 'applied', option }` → notice `toast.permission { name }`；失败 → `report(error, 'toast.permissionUnavailable')` |
 | `keyboard-shortcut.effort-down` | 无 session → `toast.noSession`；`one-shot` / `unknown` subagent → `toast.effortUnavailable`（`continuable` 允许）；无 `modelDirectories` → `toast.effortUnavailable` | `stepEffort(ctx, sessionId, -1)` → notice `toast.effortDown { name }`；`effort-at-top` / `effort-at-bottom` → 对应 toast；其他错误 → `toast.effortUnavailable` |
 | `keyboard-shortcut.effort-up` | 同上 | `stepEffort(ctx, sessionId, 1)` → `toast.effortUp { name }`；错误同上 |
 | `keyboard-shortcut.status-page` | 无 `sidebarRight` → `toast.sidebarUnavailable` | `openStatusPage(sidebar)`：`no-sidebar` → `toast.sidebarUnavailable`，`no-session` → `toast.noSession`，成功不提示 |
@@ -536,12 +536,10 @@ SHORTCUT_BINDING = { code: 'Slash', modifiers: ['primary'] }
   - `get()` → `options | undefined`；`failure()` → `Error | undefined`；`dispose()` → `disposed = true; off?.(); offGeneration?.()`。
   - option 形状：`{ value, name, description? }`。
 - `readPermissionMode(session)` → `session.projections.faceOf('permissions').getSnapshot()?.currentValue`；`session === undefined` → `undefined`。
-- `isRiskyPermission(value)` → `value === 'danger-full-access' || value === 'auto'`。
 - `cyclePermissionMode(ctx, catalog, session)`：
   - `options = catalog.get() ?? await catalog.load()`；`undefined` → 抛 `catalog.failure() ?? Error('the permission catalog has no complete value')`；空数组 → 抛 `no permission modes are available`。
   - `current = readPermissionMode(session)`；`at = options.findIndex(o => o.value === current)`；`next = options[(at + 1) % options.length]`（`at === -1` 时取第一项，因此 `custom` / 已删除的 preset 会前进到第一项；末尾回绕到第一项）。
-  - `if (isRiskyPermission(next.value)) return { status: 'risky', option: next }`（不调用命令，当前模式不变）。
-  - 否则 `result = await session.command('/permission ' + next.value)`；`!result.ok` 抛 `permission switch failed: code: message`；`!result.value.matched` 抛 `the Host offers no /permission command`；成功返回 `{ status: 'applied', option: next }`。
+  - `result = await session.command('/permission ' + next.value)`；`!result.ok` 抛 `permission switch failed: code: message`；`!result.value.matched` 抛 `the Host offers no /permission command`；成功返回 `{ status: 'applied', option: next }`。
 - `permissionLabel(catalog, value)` → `catalog.get()?.find(o => o.value === value)?.name ?? value`。
 - 常量：`PERMISSION_CUSTOM = 'custom'`、`PERMISSION_PROJECTION = 'permissions'`；0.4.0 服务名是 `remote:permissionPresets`，必须用 `ctx.get` 取。
 
